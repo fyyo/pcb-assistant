@@ -1,7 +1,7 @@
-# Install torch==2.5.1 separately from the CUDA 11.8 wheel index for this GPU driver.
-transformers==4.46.3
-peft==0.13.2
-accelerate==1.1.1
-safetensors>=0.4.3,<0.6
-huggingface-hub>=0.26,<0.27
-numpy>=1.26,<2
+# Install PyTorch separately from the matching CUDA/CPU wheel index for your hardware.
+transformers>=4.53,<6
+peft>=0.15,<1
+accelerate>=1.6,<2
+safetensors>=0.5,<1
+huggingface-hub>=0.30,<2
+numpy>=2.0,<3

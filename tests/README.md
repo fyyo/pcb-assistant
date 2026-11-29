@@ -1,6 +1,6 @@
 # 测试
 
-使用 Python 3.11 或 3.12。测试使用合成资料和临时 Catalog，不读取本机数据库、原始邮件或 `.private/` 记录。`tests/data/` 下只有自造的 PDF 夹具（CJK 文本页、稀疏页与带内嵌图片的正文页），用于 PDF 解析和渲染用例。
+使用 Python 3.11、3.12 或 3.13。测试使用合成资料和临时 Catalog，不读取本机数据库、原始邮件或 `.private/` 记录。`tests/data/` 下只有自造的 PDF 夹具（CJK 文本页、稀疏页与带内嵌图片的正文页），用于 PDF 解析和渲染用例。
 
 ```powershell
 python -m pip install -r requirements/requirements-test.txt
@@ -8,7 +8,7 @@ python -m pip check
 python -X utf8 -B -m unittest discover -v
 ```
 
-`requirements-test.txt` 包含 CPU OCR 依赖；OCR 后端当前要求 Python < 3.13。需要完整邮件处理或训练时，按[依赖说明](../requirements/README.md)单独安装。
+`requirements-test.txt` 包含 CPU OCR 依赖。需要完整邮件处理或训练时，按[依赖说明](../requirements/README.md)单独安装。
 
 关键专项：
 
