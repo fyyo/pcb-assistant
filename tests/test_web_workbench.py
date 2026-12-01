@@ -1,6 +1,7 @@
 """Offline unit tests for the local Web workbench UI, REST API, and /mcp HTTP endpoint."""
 from __future__ import annotations
 
+import base64
 import json
 from pathlib import Path
 import tempfile
@@ -245,6 +246,58 @@ class WebWorkbenchTests(SyntheticCatalogTestCase):
                 status, fb_list = _http_json(base + "/api/feedback")
                 self.assertEqual(status, 200)
                 self.assertEqual(fb_list["summary"]["total_feedback"], 1)
+
+                # 4. Field attachment upload + text read + 8D printable HTML report + experience recall
+                _http_json(base + "/api/cases", method="POST", body={"case_id": "CASE_PAST_01"})
+                _http_json(
+                    base + "/api/cases/CASE_PAST_01/notes",
+                    method="POST",
+                    body={"text": "8层板 IT-180A 板边白斑，实测为流胶过快，降低升温速率后消除。"},
+                )
+                _http_json(base + "/api/cases", method="POST", body={"case_id": "CASE_CURR_02"})
+                csv_bytes = "Layer,Material,ResinContent,Thickness_um\nL1-L2,IT-180A 1080,62%,76\n".encode("utf-8")
+                status, uploaded = _http_json(
+                    base + "/api/cases/CASE_CURR_02/files",
+                    method="POST",
+                    body={
+                        "filename": "batch_stackup.csv",
+                        "content_base64": base64.b64encode(csv_bytes).decode("ascii"),
+                    },
+                )
+                self.assertEqual(status, 200)
+                self.assertEqual(uploaded["kind"], "csv")
+                fid = uploaded["file_id"]
+
+                status, file_view = _http_json(base + f"/api/cases/CASE_CURR_02/files/{fid}")
+                self.assertEqual(status, 200)
+                self.assertIn("IT-180A", file_view["text"])
+
+                status, ans_with_recall = _http_json(
+                    base + "/api/answer",
+                    method="POST",
+                    body={
+                        "question": "8层板 IT-180A 压合后板边出现白斑，真空曲线正常，怎么排查？",
+                        "mode": "local",
+                        "case_id": "CASE_CURR_02",
+                    },
+                )
+                self.assertEqual(status, 200)
+                self.assertGreaterEqual(len(ans_with_recall["recalled_experience"]), 1)
+                self.assertTrue(
+                    any(item["ref_id"] == "CASE_PAST_01" for item in ans_with_recall["recalled_experience"])
+                )
+
+                with urlopen(base + "/api/cases/CASE_CURR_02/report.html", timeout=10) as resp:
+                    self.assertEqual(resp.status, 200)
+                    html_8d = resp.read().decode("utf-8")
+                    self.assertIn("PCB 压合异常排查报告", html_8d)
+                    self.assertIn("batch_stackup.csv", html_8d)
+                    self.assertIn("@media print", html_8d)
+
+                del_req = Request(base + f"/api/cases/CASE_CURR_02/files/{fid}", method="DELETE")
+                with urlopen(del_req, timeout=10) as resp:
+                    self.assertEqual(resp.status, 200)
+                    self.assertEqual(json.loads(resp.read().decode("utf-8"))["status"], "deleted")
             finally:
                 server.shutdown()
                 server.server_close()

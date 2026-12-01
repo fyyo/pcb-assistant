@@ -8,6 +8,8 @@ the Catalog is opened read-only.
 from __future__ import annotations
 
 import argparse
+import base64
+import html as html_lib
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -38,7 +40,13 @@ DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 MAX_REQUEST_BODY_BYTES = 1_000_000
-_CASE_PATH_RE = re.compile(r"^/api/cases/([A-Za-z0-9][A-Za-z0-9_-]{0,63})(?:/(notes|clear|report))?$")
+MAX_UPLOAD_BODY_BYTES = 18_000_000
+_CASE_PATH_RE = re.compile(
+    r"^/api/cases/([A-Za-z0-9][A-Za-z0-9_-]{0,63})(?:/(notes|clear|report|report\.html|files))?$"
+)
+_CASE_FILE_PATH_RE = re.compile(
+    r"^/api/cases/([A-Za-z0-9][A-Za-z0-9_-]{0,63})/files/(FILE_[0-9a-f]{16})$"
+)
 _DOC_PATH_RE = re.compile(r"^/api/documents/((?:MAIL|CASE|KNOWLEDGE|ATTACHMENT|PUBLIC)_[0-9a-f]{24,32})$")
 
 
@@ -200,7 +208,136 @@ def _render_case_markdown_text(case_data: dict) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
-def _build_answer_response(outcome, elapsed_ms: int) -> dict:
+def _render_case_8d_html(case_data: dict) -> str:
+    """Render a print-ready A4 8D / PCB lamination troubleshooting report HTML."""
+    esc = html_lib.escape
+    turns = case_data.get("turns") or []
+    notes = case_data.get("notes") or []
+    attachments = case_data.get("attachments") or []
+    last_sop = next(
+        (t.get("sop") for t in reversed(turns) if isinstance(t, dict) and t.get("sop")),
+        None,
+    )
+
+    facts_rows = ""
+    hyp_rows = ""
+    if isinstance(last_sop, dict):
+        facts = last_sop.get("facts") or {}
+        if last_sop.get("defect_label"):
+            facts_rows += f"<tr><th>识别缺陷</th><td><strong>{esc(str(last_sop['defect_label']))}</strong></td></tr>"
+        for key, label in (
+            ("material", "板材型号"), ("stackup", "层数/叠构"), ("stage", "工序阶段"),
+            ("location", "发生位置"), ("equipment", "压机/设备"), ("batch", "批次范围"),
+        ):
+            if facts.get(key):
+                facts_rows += f"<tr><th>{label}</th><td>{esc(str(facts[key]))}</td></tr>"
+        normals = facts.get("normal_observations") or []
+        if normals:
+            facts_rows += (
+                "<tr><th>已确认正常观测（排除项）</th><td>"
+                + "；".join(esc(str(n)) for n in normals)
+                + "</td></tr>"
+            )
+        for h in last_sop.get("hypotheses") or []:
+            contra = "；".join(esc(str(c)) for c in (h.get("contradicting") or []))
+            status_txt = f"已反证降权（{contra}）" if contra else esc(str(h.get("evidence_strength") or "待验证"))
+            steps = "；".join(esc(str(s)) for s in (h.get("verification_steps") or []))
+            hyp_rows += (
+                f"<tr><td>#{esc(str(h.get('rank') or '-'))}</td>"
+                f"<td>{esc(str(h.get('cause_label') or h.get('cause_id') or ''))}</td>"
+                f"<td>{status_txt}</td><td>{steps or '-'}</td></tr>"
+            )
+
+    att_rows = "".join(
+        f"<tr><td>{esc(str(a.get('filename') or ''))}</td>"
+        f"<td>{esc(str(a.get('kind') or ''))}</td>"
+        f"<td>{esc(str(a.get('chars') or 0))} 字符</td>"
+        f"<td>{esc(str(a.get('preview') or '')[:120])}</td></tr>"
+        for a in attachments
+    )
+    note_items = "".join(
+        f"<li><span class='muted'>[{esc(str(n.get('timestamp') or ''))}]</span> {esc(str(n.get('text') or ''))}</li>"
+        for n in notes
+    )
+    turn_blocks = []
+    for idx, t in enumerate(turns, start=1):
+        cits = "".join(
+            f"<li><code>{esc(str(c.get('excerpt_id') or ''))}</code> · "
+            f"{esc(str(c.get('source_type') or ''))} · {esc(str(c.get('title') or ''))}</li>"
+            for c in (t.get("citations") or [])
+        )
+        turn_blocks.append(
+            f"<div class='turn-box'>"
+            f"<h4>第 {idx} 轮（{esc(str(t.get('route') or '-'))} / {esc(str(t.get('answer_mode') or '-'))}）</h4>"
+            f"<p><strong>现场提问：</strong>{esc(str(t.get('question') or ''))}</p>"
+            f"<pre class='ans-pre'>{esc(str(t.get('answer') or ''))}</pre>"
+            + (f"<div><strong>证据引用清单：</strong><ul>{cits}</ul></div>" if cits else "")
+            + "</div>"
+        )
+
+    return f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>PCB 压合异常排查报告 - {esc(str(case_data.get('case_id') or ''))}</title>
+<style>
+  body {{ font-family: "Microsoft YaHei", "PingFang SC", sans-serif; color: #0f172a; margin: 24px auto; max-width: 920px; line-height: 1.6; font-size: 13.5px; }}
+  .toolbar {{ display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; padding: 10px 14px; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; }}
+  .toolbar button {{ background: #2563eb; color: #fff; border: none; padding: 7px 16px; border-radius: 6px; cursor: pointer; font-size: 13px; }}
+  h1 {{ font-size: 20px; margin: 0 0 6px 0; border-bottom: 2px solid #1e293b; padding-bottom: 8px; }}
+  h2 {{ font-size: 15px; margin: 20px 0 8px 0; padding: 4px 10px; background: #f1f5f9; border-left: 4px solid #2563eb; }}
+  table {{ width: 100%; border-collapse: collapse; margin-bottom: 12px; }}
+  th, td {{ border: 1px solid #cbd5e1; padding: 7px 9px; text-align: left; vertical-align: top; }}
+  th {{ background: #f8fafc; width: 20%; }}
+  .warn-box {{ background: #fef3c7; border: 1px solid #f59e0b; padding: 9px 12px; border-radius: 6px; font-size: 12.5px; margin: 10px 0; }}
+  .turn-box {{ border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 14px; margin-bottom: 12px; page-break-inside: avoid; }}
+  .turn-box h4 {{ margin: 0 0 6px 0; color: #1d4ed8; }}
+  .ans-pre {{ white-space: pre-wrap; font-family: inherit; background: #f8fafc; padding: 8px 10px; border-radius: 6px; margin: 6px 0; }}
+  .muted {{ color: #64748b; font-size: 12px; }}
+  .sign-table th {{ width: 16%; }}
+  @media print {{
+    .toolbar {{ display: none !important; }}
+    body {{ margin: 0; max-width: none; }}
+  }}
+</style>
+</head>
+<body>
+  <div class="toolbar">
+    <span>此页面已按 A4 纸张优化排版，点击右侧按钮可直接打印或另存为 PDF。</span>
+    <button onclick="window.print()">🖨 打印 / 另存为 PDF</button>
+  </div>
+  <h1>PCB 压合异常排查报告（8D 辅助草稿）</h1>
+  <table>
+    <tr><th>病例编号</th><td>{esc(str(case_data.get('case_id') or ''))}</td><th>知识库版本</th><td>{esc(str(case_data.get('catalog_version') or 'unknown'))}</td></tr>
+    <tr><th>异常主题</th><td colspan="3">{esc(str(case_data.get('title') or ''))}</td></tr>
+    <tr><th>创建时间</th><td>{esc(str(case_data.get('created_at') or ''))}</td><th>更新时间</th><td>{esc(str(case_data.get('updated_at') or ''))}</td></tr>
+  </table>
+  <div class="warn-box">
+    <strong>工程边界声明：</strong>本报告由本机只读知识库与受控排查工作台辅助生成，引用的历史邮件、附件及 OCR 数值均未独立实验复核，<strong>严禁直接作为量产工艺配方或放行依据</strong>，须经现场切片、压机曲线与工程师签核确认。
+  </div>
+  <h2>1. 锁定病例事实与排除项（SOP 状态）</h2>
+  <table>{facts_rows or '<tr><td colspan="2">暂无结构化缺陷事实记录。</td></tr>'}</table>
+  <h2>2. 候选原因评估与验证方向</h2>
+  <table>
+    <tr><th style="width:8%;">排序</th><th style="width:28%;">候选原因</th><th style="width:28%;">证据强度 / 反证状态</th><th>建议验证动作</th></tr>
+    {hyp_rows or '<tr><td colspan="4">暂无候选原因排序记录。</td></tr>'}
+  </table>
+  {f'<h2>3. 现场上传对比附件（{len(attachments)} 份）</h2><table><tr><th>文件名</th><th style="width:12%;">类型</th><th style="width:14%;">提取字数</th><th>内容预览</th></tr>{att_rows}</table>' if attachments else ''}
+  <h2>{'4' if attachments else '3'}. 现场补充观测与工程师备注</h2>
+  {f'<ul>{note_items}</ul>' if note_items else '<p class="muted">暂无现场备注。</p>'}
+  <h2>{'5' if attachments else '4'}. 多轮排查记录与可溯源引用</h2>
+  {''.join(turn_blocks) or '<p class="muted">暂无排查回合记录。</p>'}
+  <h2>{'6' if attachments else '5'}. 工程师复核与签核确认</h2>
+  <table class="sign-table">
+    <tr><th>排查工程师</th><td></td><th>工艺审核</th><td></td><th>品质确认</th><td></td></tr>
+    <tr><th>最终确认根因</th><td colspan="3" style="height:44px;"></td><th>确认日期</th><td></td></tr>
+  </table>
+</body>
+</html>
+"""
+
+
+def _build_answer_response(outcome, elapsed_ms: int, *, recalled_experience: list[dict] | None = None) -> dict:
     sanitized_result = phase6_mcp.sanitize_payload(outcome.result)
     return {
         "status": outcome.status,
@@ -210,6 +347,7 @@ def _build_answer_response(outcome, elapsed_ms: int) -> dict:
         "errors": list(outcome.errors),
         "elapsed_ms": elapsed_ms,
         "sop": workbench._compact_sop_summary(outcome.result),
+        "recalled_experience": list(recalled_experience or []),
         "result": sanitized_result,
     }
 
@@ -288,13 +426,13 @@ def create_server(
             header = self.headers.get("Authorization", "")
             return header == f"Bearer {state.api_token}"
 
-        def _read_json(self) -> dict:
+        def _read_json(self, *, max_bytes: int = MAX_REQUEST_BODY_BYTES) -> dict:
             raw_len = self.headers.get("Content-Length")
             try:
                 length = int(raw_len) if raw_len is not None else 0
             except ValueError as exc:
                 raise CatalogError("invalid_content_length") from exc
-            if length < 0 or length > MAX_REQUEST_BODY_BYTES:
+            if length < 0 or length > max_bytes:
                 raise CatalogError("request_body_too_large")
             raw = self.rfile.read(length) if length else b"{}"
             try:
@@ -316,10 +454,13 @@ def create_server(
             active_case = None
             if case_id:
                 active_case = state.workspace.open_or_create(str(case_id))
-                history = active_case.get("history") or []
+                history = list(active_case.get("history") or [])
+                att_ctx = state.workspace.build_attachment_context(active_case, question)
+                if att_ctx:
+                    history.append({"role": "user", "content": att_ctx})
             else:
                 raw_hist = body.get("history") or []
-                history = raw_hist if isinstance(raw_hist, list) else []
+                history = list(raw_hist) if isinstance(raw_hist, list) else []
             filters = {
                 k: body[k]
                 for k in ("doc_type", "source", "tags", "version", "content_status")
@@ -452,6 +593,12 @@ def create_server(
                         "toolset": state.toolset,
                     })
                     return
+                file_match = _CASE_FILE_PATH_RE.fullmatch(path)
+                if file_match:
+                    case_id, file_id = file_match.group(1), file_match.group(2)
+                    case_data = state.workspace.open_or_create(case_id)
+                    self._send_json(HTTPStatus.OK, state.workspace.read_attachment_text(case_data, file_id))
+                    return
                 match = _CASE_PATH_RE.fullmatch(path)
                 if match:
                     case_id, action = match.group(1), match.group(2)
@@ -467,9 +614,31 @@ def create_server(
                             },
                         )
                         return
+                    if action == "report.html":
+                        html_bytes = _render_case_8d_html(case_data).encode("utf-8")
+                        self._send_bytes(HTTPStatus.OK, "text/html; charset=utf-8", html_bytes)
+                        return
                     if action is None:
                         self._send_json(HTTPStatus.OK, case_data)
                         return
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
+            except CatalogError as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            except Exception:
+                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal_error"})
+
+        def do_DELETE(self):
+            path = unquote(urlsplit(self.path).path)
+            if not self._authorized():
+                self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
+                return
+            try:
+                file_match = _CASE_FILE_PATH_RE.fullmatch(path)
+                if file_match:
+                    case_id, file_id = file_match.group(1), file_match.group(2)
+                    case_data = state.workspace.open_or_create(case_id)
+                    self._send_json(HTTPStatus.OK, state.workspace.remove_attachment(case_data, file_id))
+                    return
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
             except CatalogError as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
@@ -482,7 +651,10 @@ def create_server(
                 self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
                 return
             try:
-                body = self._read_json()
+                is_upload = bool(_CASE_PATH_RE.fullmatch(path) and path.endswith("/files"))
+                body = self._read_json(
+                    max_bytes=MAX_UPLOAD_BODY_BYTES if is_upload else MAX_REQUEST_BODY_BYTES
+                )
                 if path == "/api/profile":
                     saved = _save_profile(state.profile_path, body)
                     self._send_json(HTTPStatus.OK, saved)
@@ -524,6 +696,12 @@ def create_server(
                     return
                 if path == "/api/answer":
                     question, mode, active_case, history, filters = self._parse_answer_inputs(body)
+                    recalled = workbench.recall_private_experience(
+                        question,
+                        cases_dir=state.cases_dir,
+                        feedback_root=state.feedback_root,
+                        exclude_case_id=active_case.get("case_id") if active_case else None,
+                    )
                     started = time.monotonic()
                     with state.env_lock:
                         env, _ = workbench.load_local_agent_env(state.profile_path)
@@ -538,7 +716,10 @@ def create_server(
                     elapsed_ms = int((time.monotonic() - started) * 1000)
                     if active_case is not None:
                         state.workspace.append_turn(active_case, question, outcome)
-                    self._send_json(HTTPStatus.OK, _build_answer_response(outcome, elapsed_ms))
+                    self._send_json(
+                        HTTPStatus.OK,
+                        _build_answer_response(outcome, elapsed_ms, recalled_experience=recalled),
+                    )
                     return
                 if path == "/api/answer/stream":
                     question, mode, active_case, history, filters = self._parse_answer_inputs(body)
@@ -556,6 +737,18 @@ def create_server(
                     def _worker():
                         started = time.monotonic()
                         try:
+                            recalled = workbench.recall_private_experience(
+                                question,
+                                cases_dir=state.cases_dir,
+                                feedback_root=state.feedback_root,
+                                exclude_case_id=active_case.get("case_id") if active_case else None,
+                            )
+                            if recalled:
+                                _emit_step({
+                                    "type": "step",
+                                    "stage": "experience_recall",
+                                    "message": f"命中 {len(recalled)} 条本机已验证历史经验参考…",
+                                })
                             with state.env_lock:
                                 env, _ = workbench.load_local_agent_env(state.profile_path)
                                 outcome = workbench._ask_once(
@@ -570,7 +763,10 @@ def create_server(
                             elapsed_ms = int((time.monotonic() - started) * 1000)
                             if active_case is not None:
                                 state.workspace.append_turn(active_case, question, outcome)
-                            ev_queue.put(("done", _build_answer_response(outcome, elapsed_ms)))
+                            ev_queue.put((
+                                "done",
+                                _build_answer_response(outcome, elapsed_ms, recalled_experience=recalled),
+                            ))
                         except CatalogError as exc:
                             ev_queue.put(("error", {"error": str(exc)}))
                         except Exception:
@@ -628,6 +824,18 @@ def create_server(
                         case_data["history"] = []
                         state.workspace.save(case_data)
                         self._send_json(HTTPStatus.OK, {"status": "cleared", "case_id": case_id})
+                        return
+                    if action == "files":
+                        filename = str(body.get("filename") or "").strip()
+                        raw_b64 = body.get("content_base64")
+                        if not filename or not isinstance(raw_b64, str) or not raw_b64.strip():
+                            raise CatalogError("invalid_attachment_payload")
+                        try:
+                            raw_bytes = base64.b64decode(raw_b64, validate=True)
+                        except (ValueError, TypeError) as exc:
+                            raise CatalogError("invalid_attachment_base64") from exc
+                        entry = state.workspace.attach_file(case_data, filename, raw_bytes)
+                        self._send_json(HTTPStatus.OK, entry)
                         return
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
             except CatalogError as exc:

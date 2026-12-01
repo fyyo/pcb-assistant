@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
+import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -15,10 +17,17 @@ import sys
 import time
 
 from pcb_assistant.catalog.common import CatalogError, DEFAULT_CATALOG, json_text
+import pcb_assistant.catalog.feedback as pilot_feedback
 import pcb_assistant.config as runtime_config
 import pcb_assistant.interfaces.mcp as phase6_mcp
+from pcb_assistant.knowledge import term_groups
 from pcb_assistant.paths import ROOT, python_executable
 import pcb_assistant.router as router
+
+
+MAX_CASE_ATTACHMENT_BYTES = 12 * 1024 * 1024
+MAX_CASE_ATTACHMENT_CHARS = 30_000
+_FILE_ID_RE = re.compile(r"^FILE_[0-9a-f]{16}$")
 
 
 DEFAULT_PROFILE_PATH = runtime_config.DEFAULT_PROFILE_PATH
@@ -126,6 +135,7 @@ class CaseWorkspace:
                 "title": data.get("title", ""),
                 "turns": len(data.get("turns") or []),
                 "notes": len(data.get("notes") or []),
+                "attachments": len(data.get("attachments") or []),
                 "updated_at": data.get("updated_at", ""),
             })
         items.sort(key=lambda item: item.get("updated_at", ""), reverse=True)
@@ -141,6 +151,7 @@ class CaseWorkspace:
                 raise CatalogError("invalid_case_workspace_file") from exc
             if not isinstance(data, dict) or data.get("schema") != CASE_SCHEMA:
                 raise CatalogError("invalid_case_workspace_file")
+            data.setdefault("attachments", [])
             return data
         now = _utc_now()
         data = {
@@ -153,6 +164,7 @@ class CaseWorkspace:
             "history": [],
             "turns": [],
             "notes": [],
+            "attachments": [],
         }
         self.save(data)
         return data
@@ -212,6 +224,282 @@ class CaseWorkspace:
         case_data.setdefault("notes", []).append(entry)
         self.save(case_data)
         return entry
+
+    def _files_dir(self, case_id: str) -> Path:
+        clean_id = validate_case_id(case_id)
+        return self.cases_dir / f"{clean_id}_files"
+
+    def attach_file(
+        self,
+        case_data: dict,
+        filename: str,
+        raw_bytes: bytes,
+        *,
+        max_bytes: int = MAX_CASE_ATTACHMENT_BYTES,
+    ) -> dict:
+        """Persist and locally extract a field attachment strictly inside cases_dir."""
+        clean_id = validate_case_id(case_data.get("case_id", ""))
+        safe_name = Path(str(filename or "").replace("\\", "/")).name.strip()
+        if not safe_name or safe_name in (".", ".."):
+            raise CatalogError("invalid_attachment_filename")
+        if not isinstance(raw_bytes, (bytes, bytearray)) or not raw_bytes:
+            raise CatalogError("empty_attachment_file")
+        if len(raw_bytes) > max_bytes:
+            raise CatalogError("attachment_too_large")
+
+        from pcb_assistant.ingestion.extract import (
+            IMAGE_TYPES,
+            decode_text,
+            extract_attachment,
+            file_kind,
+        )
+
+        kind = file_kind(safe_name, raw_bytes)
+        if kind == "unsupported":
+            ext = Path(safe_name).suffix.lower().lstrip(".")
+            if ext in ("md", "log", "json", "yaml", "yml"):
+                kind = "txt"
+            else:
+                raise CatalogError("unsupported_attachment_type")
+
+        use_ocr = (
+            kind in IMAGE_TYPES
+            and importlib.util.find_spec("rapidocr_onnxruntime") is not None
+        )
+        extracted_text = ""
+        units_count = 0
+        try:
+            units, _stats = extract_attachment(bytes(raw_bytes), kind, ocr=use_ocr)
+            units_count = len(units)
+            parts = [
+                f"[{u.label}]\n{u.text}" if u.label else u.text
+                for u in units
+                if getattr(u, "text", "").strip()
+            ]
+            extracted_text = "\n\n".join(parts)[:MAX_CASE_ATTACHMENT_CHARS]
+        except Exception as exc:
+            if kind in ("txt", "csv", "xml", "html", "htm"):
+                extracted_text = decode_text(bytes(raw_bytes))[:MAX_CASE_ATTACHMENT_CHARS]
+                units_count = 1 if extracted_text.strip() else 0
+            else:
+                raise CatalogError(f"attachment_extract_failed:{type(exc).__name__}") from exc
+
+        digest = hashlib.sha256(raw_bytes).hexdigest()
+        file_id = "FILE_" + digest[:16]
+        files_dir = self._files_dir(clean_id)
+        files_dir.mkdir(parents=True, exist_ok=True)
+        txt_path = files_dir / f"{file_id}.extracted.txt"
+        txt_path.write_text(extracted_text, encoding="utf-8")
+
+        preview = " ".join(extracted_text.split())[:260]
+        entry = {
+            "file_id": file_id,
+            "filename": safe_name[:160],
+            "kind": kind,
+            "bytes": len(raw_bytes),
+            "chars": len(extracted_text),
+            "units_count": units_count,
+            "preview": preview,
+            "uploaded_at": _utc_now(),
+        }
+        attachments = [
+            item for item in (case_data.get("attachments") or [])
+            if isinstance(item, dict) and item.get("file_id") != file_id
+        ]
+        attachments.append(entry)
+        case_data["attachments"] = attachments
+        self.save(case_data)
+        return entry
+
+    def read_attachment_text(
+        self,
+        case_data: dict,
+        file_id: str,
+        *,
+        max_chars: int = 10_000,
+    ) -> dict:
+        clean_id = validate_case_id(case_data.get("case_id", ""))
+        if not isinstance(file_id, str) or not _FILE_ID_RE.fullmatch(file_id.strip()):
+            raise CatalogError("invalid_file_id")
+        meta = next(
+            (item for item in (case_data.get("attachments") or []) if item.get("file_id") == file_id),
+            None,
+        )
+        if meta is None:
+            raise CatalogError("attachment_not_found")
+        txt_path = self._files_dir(clean_id) / f"{file_id}.extracted.txt"
+        text = txt_path.read_text(encoding="utf-8") if txt_path.is_file() else ""
+        return {
+            **meta,
+            "text": text[:max_chars],
+            "truncated": len(text) > max_chars,
+        }
+
+    def remove_attachment(self, case_data: dict, file_id: str) -> dict:
+        clean_id = validate_case_id(case_data.get("case_id", ""))
+        if not isinstance(file_id, str) or not _FILE_ID_RE.fullmatch(file_id.strip()):
+            raise CatalogError("invalid_file_id")
+        before = list(case_data.get("attachments") or [])
+        after = [item for item in before if item.get("file_id") != file_id]
+        if len(after) == len(before):
+            raise CatalogError("attachment_not_found")
+        case_data["attachments"] = after
+        self.save(case_data)
+        txt_path = self._files_dir(clean_id) / f"{file_id}.extracted.txt"
+        try:
+            txt_path.unlink()
+        except OSError:
+            pass
+        return {"status": "deleted", "file_id": file_id}
+
+    def build_attachment_context(
+        self,
+        case_data: dict,
+        question: str,
+        *,
+        max_chars: int = 2400,
+    ) -> str:
+        """Build a bounded relevant snippet from attached case files for Q&A comparison."""
+        attachments = case_data.get("attachments") or []
+        if not attachments:
+            return ""
+        clean_id = validate_case_id(case_data.get("case_id", ""))
+        groups = term_groups(question) if question else []
+        terms = [t.casefold() for g in groups for t in g if t]
+        blocks = []
+        used = 0
+        per_file_cap = max(400, max_chars // max(1, len(attachments)))
+        for meta in attachments[:4]:
+            fid = meta.get("file_id")
+            if not fid:
+                continue
+            txt_path = self._files_dir(clean_id) / f"{fid}.extracted.txt"
+            if not txt_path.is_file():
+                continue
+            text = txt_path.read_text(encoding="utf-8").strip()
+            if not text:
+                continue
+            lowered = text.casefold()
+            hit_pos = -1
+            for term in terms:
+                idx = lowered.find(term)
+                if idx >= 0 and (hit_pos < 0 or idx < hit_pos):
+                    hit_pos = idx
+            start = max(0, hit_pos - 120) if hit_pos >= 0 else 0
+            snippet = text[start:start + per_file_cap].strip()
+            block = f"【现场上传文件：{meta.get('filename', fid)}】\n{snippet}"
+            if used + len(block) > max_chars:
+                block = block[:max(0, max_chars - used)]
+            if block:
+                blocks.append(block)
+                used += len(block)
+            if used >= max_chars:
+                break
+        return "\n\n".join(blocks)
+
+
+def recall_private_experience(
+    question: str,
+    *,
+    cases_dir: Path = DEFAULT_CASES_DIR,
+    feedback_root: Path = pilot_feedback.DEFAULT_FEEDBACK_ROOT,
+    exclude_case_id: str | None = None,
+    limit: int = 3,
+) -> list[dict]:
+    """Recall matching local engineer notes, closed cases, and feedback ledger lessons."""
+    q = (question or "").strip()
+    if not q:
+        return []
+    groups = term_groups(q)
+    terms = list(dict.fromkeys(
+        t.casefold() for g in groups for t in g if isinstance(t, str) and len(t.strip()) >= 2
+    ))
+    q_facts = router._facts(q)
+    q_defect = q_facts.get("defect")
+    q_material = str(q_facts.get("material") or "").casefold()
+
+    hits: list[tuple[int, str, dict]] = []
+
+    # 1. Scan local persisted cases with engineer field notes or matching SOP
+    cdir = Path(cases_dir)
+    if cdir.is_dir():
+        for path in cdir.glob("*.json"):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(data, dict) or data.get("schema") != CASE_SCHEMA:
+                continue
+            cid = data.get("case_id", path.stem)
+            if exclude_case_id and cid == exclude_case_id:
+                continue
+            notes = data.get("notes") or []
+            if not notes:
+                continue
+            turns = data.get("turns") or []
+            last_sop = next(
+                (t.get("sop") for t in reversed(turns) if isinstance(t, dict) and t.get("sop")),
+                None,
+            )
+            corpus = " ".join([
+                str(data.get("title") or ""),
+                " ".join(str(n.get("text") or "") for n in notes),
+                " ".join(str(t.get("question") or "") for t in turns[:3]),
+            ]).casefold()
+            matched = [t for t in terms if t in corpus]
+            score = len(matched) * 2
+            if q_defect and isinstance(last_sop, dict) and last_sop.get("defect") == q_defect:
+                score += 4
+                if last_sop.get("defect_label") and last_sop["defect_label"] not in matched:
+                    matched.insert(0, str(last_sop["defect_label"]))
+            if q_material and q_material in corpus:
+                score += 4
+            if score >= 3:
+                latest_note = notes[-1]
+                hits.append((
+                    score,
+                    str(latest_note.get("timestamp") or data.get("updated_at") or ""),
+                    {
+                        "source": "case_note",
+                        "ref_id": cid,
+                        "title": str(data.get("title") or cid)[:80],
+                        "matched_terms": matched[:5],
+                        "summary": str(latest_note.get("text") or "")[:240],
+                        "timestamp": str(latest_note.get("timestamp") or data.get("updated_at") or ""),
+                    },
+                ))
+
+    # 2. Scan local private feedback / lesson ledger
+    fb_file = Path(feedback_root) / "feedback.jsonl"
+    if fb_file.is_file():
+        rows, _ = pilot_feedback._read_rows(fb_file)
+        for row in rows:
+            txt = str(row.get("text") or "").strip()
+            if not txt:
+                continue
+            corpus = txt.casefold()
+            matched = [t for t in terms if t in corpus]
+            score = len(matched) * 2
+            if q_material and q_material in corpus:
+                score += 4
+            if q_defect and router._facts(txt).get("defect") == q_defect:
+                score += 3
+            if score >= 3:
+                hits.append((
+                    score,
+                    str(row.get("created_at") or ""),
+                    {
+                        "source": "feedback_ledger",
+                        "ref_id": str(row.get("feedback_id") or ""),
+                        "title": f"人工经验回流 ({row.get('kind', 'other')})",
+                        "matched_terms": matched[:5],
+                        "summary": txt[:240],
+                        "timestamp": str(row.get("created_at") or ""),
+                    },
+                ))
+
+    hits.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    return [item[2] for item in hits[:max(1, int(limit))]]
 
 
 def export_case_markdown(

@@ -263,7 +263,10 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
     </div>
     <div class="case-list" id="caseList"></div>
     <div class="side-footer">
-      <button class="btn" id="exportReportBtn" disabled>📄 导出当前病例草稿</button>
+      <div style="display:flex; gap:6px;">
+        <button class="btn sm" style="flex:1;" id="exportReportBtn" disabled>📄 导出 MD</button>
+        <button class="btn sm" style="flex:1;" id="print8dBtn" disabled>🖨 8D 报告</button>
+      </div>
       <button class="btn" id="openSettingsBtn">⚙ 模型渠道与脱敏配置</button>
       <button class="btn" id="openDoctorBtn">🩺 运行环境与自检</button>
       <button class="btn" id="openMcpInfoBtn">🔌 MCP / 数字员工接入</button>
@@ -314,7 +317,10 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
     </section>
 
     <footer class="composer" id="composerBar">
+      <div id="caseFilesBar" style="max-width:840px;margin:0 auto 7px auto;display:none;flex-wrap:wrap;gap:6px;align-items:center;"></div>
       <div class="composer-inner">
+        <input type="file" id="caseFileInput" style="display:none;" accept=".xlsx,.xlsm,.xls,.pdf,.docx,.pptx,.csv,.txt,.md,.png,.jpg,.jpeg" />
+        <button class="btn" id="uploadFileBtn" style="height:44px;" title="上传现场叠构表/规格书/压机日志到当前病例做对照">📎 附件</button>
         <textarea id="questionInput" rows="2" placeholder="输入压合异常现象、现场补测结果、材料术语或叠构问题（Enter 发送，Shift+Enter 换行）…"></textarea>
         <button class="btn primary" id="sendBtn" style="height:44px; padding:0 18px;">发送</button>
       </div>
@@ -647,15 +653,58 @@ async function selectCase(caseId) {
     state.activeCase = null;
     document.getElementById('activeCaseTitle').textContent = '临时会话';
     document.getElementById('exportReportBtn').disabled = true;
+    document.getElementById('print8dBtn').disabled = true;
   } else {
     state.activeCase = await api('/api/cases/' + encodeURIComponent(caseId));
     document.getElementById('activeCaseTitle').textContent = `病例：${state.activeCase.case_id}`;
     document.getElementById('exportReportBtn').disabled = false;
+    document.getElementById('print8dBtn').disabled = false;
   }
+  renderCaseFilesBar();
   syncLastTurnInspector();
   await loadCases();
   renderChat();
   renderInspector();
+}
+
+function renderCaseFilesBar() {
+  const bar = document.getElementById('caseFilesBar');
+  const atts = state.activeCase ? (state.activeCase.attachments || []) : [];
+  if (!atts.length) {
+    bar.style.display = 'none';
+    bar.innerHTML = '';
+    return;
+  }
+  bar.style.display = 'flex';
+  bar.innerHTML = '<span style="font-size:11.5px;color:var(--muted);">本病例现场文件：</span>'
+    + atts.map(a => `<span class="badge ok" style="gap:6px;">
+        <span style="cursor:pointer;" class="view-case-file" data-fid="${esc(a.file_id)}" title="点击查看提取文本">📎 ${esc(a.filename)} (${a.chars || 0}字)</span>
+        <span style="cursor:pointer;color:var(--danger);font-weight:700;" class="del-case-file" data-fid="${esc(a.file_id)}" title="移除">×</span>
+      </span>`).join('');
+  bar.querySelectorAll('.view-case-file').forEach(el => {
+    el.onclick = async () => {
+      try {
+        const doc = await api(`/api/cases/${encodeURIComponent(state.activeCaseId)}/files/${encodeURIComponent(el.dataset.fid)}`);
+        state.readerDoc = {
+          document: { doc_id: doc.file_id, type: 'FIELD_FILE', title: doc.filename, text: doc.text || '' },
+          related: { relationships: [] },
+          similar_cases: { results: [] },
+        };
+        state.activeTab = 'reader';
+        renderInspector();
+      } catch (e) {
+        alert('读取附件失败：' + e.message);
+      }
+    };
+  });
+  bar.querySelectorAll('.del-case-file').forEach(el => {
+    el.onclick = async () => {
+      if (!confirm('确定从当前病例移除此现场附件？')) return;
+      await api(`/api/cases/${encodeURIComponent(state.activeCaseId)}/files/${encodeURIComponent(el.dataset.fid)}`, { method: 'DELETE' });
+      state.activeCase = await api('/api/cases/' + encodeURIComponent(state.activeCaseId));
+      renderCaseFilesBar();
+    };
+  });
 }
 
 function currentTurns() {
@@ -733,8 +782,20 @@ function renderChat() {
     if (turn.total_tokens) badges.push(`${turn.total_tokens} tok`);
     if (turn.fallback_reason) badges.push(`回退: ${turn.fallback_reason}`);
 
+    const recalled = turn.recalled_experience || [];
+    const recallHtml = recalled.length
+      ? `<div style="margin-bottom:10px;padding:9px 11px;border-radius:8px;background:var(--warn-bg);border:1px solid #fcd34d;font-size:12.5px;">
+           <div style="font-weight:700;color:var(--warn);margin-bottom:4px;">📌 本机已验证历史经验参考（自动召回 ${recalled.length} 条）</div>
+           ${recalled.map(rec => `<div style="margin-top:4px;">
+             <strong>${rec.source === 'case_note' ? '历史病例 ' + esc(rec.ref_id) : esc(rec.title)}</strong>：${esc(rec.summary)}
+             ${rec.source === 'case_note' ? ` <button type="button" class="btn sm open-recalled-case" data-cid="${esc(rec.ref_id)}">打开病例</button>` : ''}
+           </div>`).join('')}
+         </div>`
+      : '';
+
     const canFeedback = /^[0-9a-f]{64}$/.test(turn.result_fingerprint || '');
     a.innerHTML = `<div class="bubble">
+        ${recallHtml}
         ${renderMarkdown(turn.answer)}
         ${chipsHtml}
         ${traceHtml}
@@ -743,6 +804,9 @@ function renderChat() {
           ${canFeedback ? `<button type="button" class="btn sm fb-trigger" data-turn-idx="${idx}">📝 纠错 / 沉淀结论</button>` : ''}
         </div>
       </div>`;
+    a.querySelectorAll('.open-recalled-case').forEach(btn => {
+      btn.onclick = () => selectCase(btn.dataset.cid);
+    });
     a.querySelectorAll('.cite-pill').forEach(pill => {
       pill.onclick = () => {
         state.lastCitations = turn.citations || state.lastCitations;
@@ -1047,6 +1111,7 @@ async function sendQuestion() {
       missing_information: r.missing_information || [],
       clarifying_questions: r.clarifying_questions || [],
       sop: finalResp.sop || null,
+      recalled_experience: finalResp.recalled_experience || [],
       agent_trace: r.agent_trace || [],
       result_fingerprint: r.result_fingerprint || null,
       elapsed_ms: finalResp.elapsed_ms,
@@ -1058,6 +1123,7 @@ async function sendQuestion() {
       if (state.activeCase.turns && state.activeCase.turns.length) {
         const last = state.activeCase.turns[state.activeCase.turns.length - 1];
         last.citations = turn.citations;
+        last.recalled_experience = turn.recalled_experience;
         last.elapsed_ms = turn.elapsed_ms;
         last.total_tokens = turn.total_tokens;
         last.fallback_reason = turn.fallback_reason;
@@ -1237,6 +1303,47 @@ document.getElementById('clearHistoryBtn').onclick = async () => {
 document.getElementById('exportReportBtn').onclick = () => {
   if (!state.activeCaseId) return;
   window.location.href = `/api/cases/${encodeURIComponent(state.activeCaseId)}/report`;
+};
+document.getElementById('print8dBtn').onclick = () => {
+  if (!state.activeCaseId) return;
+  window.open(`/api/cases/${encodeURIComponent(state.activeCaseId)}/report.html`, '_blank');
+};
+document.getElementById('uploadFileBtn').onclick = async () => {
+  if (!state.activeCaseId) {
+    const autoId = 'CASE_' + new Date().toISOString().slice(0,10).replace(/-/g,'') + '_' + String(Date.now()).slice(-3);
+    await api('/api/cases', { method: 'POST', body: JSON.stringify({ case_id: autoId }) });
+    await selectCase(autoId);
+  }
+  document.getElementById('caseFileInput').click();
+};
+document.getElementById('caseFileInput').onchange = async (e) => {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if (!file || !state.activeCaseId) return;
+  if (file.size > 12 * 1024 * 1024) { alert('单个文件不能超过 12 MB。'); return; }
+  const btn = document.getElementById('uploadFileBtn');
+  btn.disabled = true;
+  btn.textContent = '解析中…';
+  try {
+    const buf = await file.arrayBuffer();
+    let binary = '';
+    const bytes = new Uint8Array(buf);
+    for (let i = 0; i < bytes.length; i += 8192) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    }
+    const b64 = btoa(binary);
+    await api(`/api/cases/${encodeURIComponent(state.activeCaseId)}/files`, {
+      method: 'POST',
+      body: JSON.stringify({ filename: file.name, content_base64: b64 }),
+    });
+    state.activeCase = await api('/api/cases/' + encodeURIComponent(state.activeCaseId));
+    renderCaseFilesBar();
+  } catch (err) {
+    alert('文件解析失败：' + err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '📎 附件';
+  }
 };
 
 // Settings modal
