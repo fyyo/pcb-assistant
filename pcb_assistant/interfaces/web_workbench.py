@@ -42,7 +42,7 @@ LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 MAX_REQUEST_BODY_BYTES = 1_000_000
 MAX_UPLOAD_BODY_BYTES = 18_000_000
 _CASE_PATH_RE = re.compile(
-    r"^/api/cases/([A-Za-z0-9][A-Za-z0-9_-]{0,63})(?:/(notes|clear|report|report\.html|files))?$"
+    r"^/api/cases/([A-Za-z0-9][A-Za-z0-9_-]{0,63})(?:/(notes|clear|rename|report|report\.html|files))?$"
 )
 _CASE_FILE_PATH_RE = re.compile(
     r"^/api/cases/([A-Za-z0-9][A-Za-z0-9_-]{0,63})/files/(FILE_[0-9a-f]{16})$"
@@ -639,6 +639,10 @@ def create_server(
                     case_data = state.workspace.open_or_create(case_id)
                     self._send_json(HTTPStatus.OK, state.workspace.remove_attachment(case_data, file_id))
                     return
+                case_match = _CASE_PATH_RE.fullmatch(path)
+                if case_match and case_match.group(2) is None:
+                    self._send_json(HTTPStatus.OK, state.workspace.delete_case(case_match.group(1)))
+                    return
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
             except CatalogError as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
@@ -692,6 +696,17 @@ def create_server(
                     case_id = body.get("case_id", "")
                     title = str(body.get("title") or "")
                     data = state.workspace.open_or_create(case_id, title=title)
+                    turns = body.get("turns")
+                    history = body.get("history")
+                    if isinstance(turns, list) and turns and not data.get("turns"):
+                        data["turns"] = [t for t in turns if isinstance(t, dict)][:50]
+                        if isinstance(history, list):
+                            data["history"] = [h for h in history if isinstance(h, dict)][-16:]
+                        if data.get("title") == data.get("case_id"):
+                            first_q = str(data["turns"][0].get("question") or "").strip()
+                            if first_q:
+                                data["title"] = first_q[:60]
+                        state.workspace.save(data)
                     self._send_json(HTTPStatus.OK, data)
                     return
                 if path == "/api/answer":
@@ -824,6 +839,10 @@ def create_server(
                         case_data["history"] = []
                         state.workspace.save(case_data)
                         self._send_json(HTTPStatus.OK, {"status": "cleared", "case_id": case_id})
+                        return
+                    if action == "rename":
+                        updated = state.workspace.rename_case(case_id, str(body.get("title") or ""))
+                        self._send_json(HTTPStatus.OK, updated)
                         return
                     if action == "files":
                         filename = str(body.get("filename") or "").strip()

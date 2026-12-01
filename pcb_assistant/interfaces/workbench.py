@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import sys
 import time
 
@@ -224,6 +225,26 @@ class CaseWorkspace:
         case_data.setdefault("notes", []).append(entry)
         self.save(case_data)
         return entry
+
+    def rename_case(self, case_id: str, title: str) -> dict:
+        clean_title = str(title or "").strip()[:120]
+        if not clean_title:
+            raise CatalogError("case_title_required")
+        data = self.open_or_create(case_id)
+        data["title"] = clean_title
+        self.save(data)
+        return data
+
+    def delete_case(self, case_id: str) -> dict:
+        clean_id = validate_case_id(case_id)
+        path = self._path(clean_id)
+        if not path.is_file():
+            raise CatalogError("case_not_found")
+        path.unlink()
+        files_dir = self._files_dir(clean_id)
+        if files_dir.is_dir():
+            shutil.rmtree(files_dir, ignore_errors=True)
+        return {"status": "deleted", "case_id": clean_id}
 
     def _files_dir(self, case_id: str) -> Path:
         clean_id = validate_case_id(case_id)

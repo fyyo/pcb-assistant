@@ -298,6 +298,33 @@ class WebWorkbenchTests(SyntheticCatalogTestCase):
                 with urlopen(del_req, timeout=10) as resp:
                     self.assertEqual(resp.status, 200)
                     self.assertEqual(json.loads(resp.read().decode("utf-8"))["status"], "deleted")
+
+                # 5. Case inline rename, promote ephemeral turns, and case delete
+                status, renamed = _http_json(
+                    base + "/api/cases/CASE_CURR_02/rename",
+                    method="POST",
+                    body={"title": "IT-180A 板边白斑专案"},
+                )
+                self.assertEqual(status, 200)
+                self.assertEqual(renamed["title"], "IT-180A 板边白斑专案")
+
+                status, promoted = _http_json(
+                    base + "/api/cases",
+                    method="POST",
+                    body={
+                        "case_id": "CASE_PROMOTED_03",
+                        "turns": [{"question": "什么是白斑？", "answer": "测试回答"}],
+                        "history": [{"role": "user", "content": "什么是白斑？"}],
+                    },
+                )
+                self.assertEqual(status, 200)
+                self.assertEqual(len(promoted["turns"]), 1)
+                self.assertEqual(promoted["title"], "什么是白斑？")
+
+                del_case = Request(base + "/api/cases/CASE_PROMOTED_03", method="DELETE")
+                with urlopen(del_case, timeout=10) as resp:
+                    self.assertEqual(resp.status, 200)
+                    self.assertEqual(json.loads(resp.read().decode("utf-8"))["status"], "deleted")
             finally:
                 server.shutdown()
                 server.server_close()

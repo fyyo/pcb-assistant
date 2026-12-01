@@ -1,4 +1,4 @@
-"""Self-contained offline HTML/CSS/JS template for PCB Workbench 2.0."""
+"""Self-contained offline HTML/CSS/JS template for PCB Workbench 2.0 (UX refined)."""
 from __future__ import annotations
 
 WORKBENCH_HTML = r"""<!DOCTYPE html>
@@ -24,7 +24,6 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
     --warn-bg: #fef3c7;
     --danger: #b91c1c;
     --danger-bg: #fee2e2;
-    --radius: 10px;
   }
   * { box-sizing: border-box; }
   html, body {
@@ -37,6 +36,10 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
     grid-template-columns: 248px 1fr 380px;
     height: 100vh;
     overflow: hidden;
+    transition: grid-template-columns .18s ease;
+  }
+  .app.inspector-collapsed {
+    grid-template-columns: 248px 1fr 0px;
   }
   .sidebar, .inspector {
     background: var(--panel);
@@ -45,16 +48,23 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
   }
   .sidebar { border-right: 1px solid var(--border); }
   .inspector { border-left: 1px solid var(--border); }
-  .brand { padding: 15px 16px; border-bottom: 1px solid var(--border); }
-  .brand h1 { margin: 0 0 4px 0; font-size: 15.5px; font-weight: 700; display: flex; align-items: center; justify-content: space-between; }
+  .app.inspector-collapsed .inspector { border-left: none; }
+  .brand { padding: 14px 15px; border-bottom: 1px solid var(--border); }
+  .brand h1 { margin: 0 0 3px 0; font-size: 15.5px; font-weight: 700; display: flex; align-items: center; justify-content: space-between; }
   .brand .sub { font-size: 11.5px; color: var(--muted); word-break: break-all; }
   .side-actions {
-    padding: 10px 14px; display: flex; gap: 6px; border-bottom: 1px solid var(--border);
+    padding: 10px 12px; display: flex; flex-direction: column; gap: 7px; border-bottom: 1px solid var(--border);
   }
+  .side-search {
+    width: 100%; padding: 6px 9px; border: 1px solid var(--border); border-radius: 7px;
+    font-size: 12px; background: var(--panel-alt); outline: none;
+  }
+  .side-search:focus { border-color: var(--accent); background: var(--panel); }
   .btn {
     border: 1px solid var(--border); background: var(--panel); color: var(--text);
     padding: 6px 11px; border-radius: 8px; cursor: pointer; font-size: 12.5px;
     transition: background .15s, border-color .15s;
+    display: inline-flex; align-items: center; justify-content: center; gap: 4px;
   }
   .btn:hover { background: var(--panel-alt); border-color: #cbd5e1; }
   .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
@@ -62,30 +72,41 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
   .btn.danger { color: var(--danger); border-color: #fecaca; }
   .btn.danger:hover { background: var(--danger-bg); }
   .btn.sm { padding: 3px 8px; font-size: 11.5px; }
-  .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
   .case-list { flex: 1; overflow-y: auto; padding: 8px; }
   .case-item {
-    padding: 9px 11px; border-radius: 8px; cursor: pointer; margin-bottom: 4px;
-    border: 1px solid transparent;
+    padding: 8px 10px; border-radius: 8px; cursor: pointer; margin-bottom: 4px;
+    border: 1px solid transparent; position: relative;
   }
   .case-item:hover { background: var(--panel-alt); }
   .case-item.active { background: var(--accent-soft); border-color: #bfdbfe; }
-  .case-item .cid { font-weight: 600; font-size: 12.5px; display: flex; justify-content: space-between; }
+  .case-item .cid { font-weight: 600; font-size: 12.5px; display: flex; justify-content: space-between; align-items: center; gap: 4px; }
   .case-item .ctitle {
     font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px;
   }
+  .case-del-btn {
+    opacity: 0; border: none; background: transparent; color: var(--muted); cursor: pointer;
+    font-size: 14px; line-height: 1; padding: 0 3px; border-radius: 4px;
+  }
+  .case-item:hover .case-del-btn { opacity: 1; }
+  .case-del-btn:hover { color: var(--danger); background: var(--danger-bg); }
   .side-footer {
-    padding: 10px 14px; border-top: 1px solid var(--border);
+    padding: 10px 12px; border-top: 1px solid var(--border);
     display: flex; flex-direction: column; gap: 6px;
   }
-  .main { display: flex; flex-direction: column; overflow: hidden; background: var(--bg); }
+  .main { display: flex; flex-direction: column; overflow: hidden; background: var(--bg); min-width: 0; }
   .topbar {
     background: var(--panel); border-bottom: 1px solid var(--border);
-    padding: 9px 16px; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 8px 14px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
     flex-wrap: wrap;
   }
-  .topbar-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
-  .topbar-title { font-weight: 600; font-size: 14.5px; }
+  .topbar-left, .topbar-right { display: flex; align-items: center; gap: 7px; min-width: 0; flex-wrap: wrap; }
+  .topbar-title-input {
+    font-weight: 600; font-size: 14px; border: 1px solid transparent; background: transparent;
+    padding: 3px 6px; border-radius: 6px; color: var(--text); max-width: 240px;
+  }
+  .topbar-title-input:hover { border-color: var(--border); background: var(--panel-alt); }
+  .topbar-title-input:focus { border-color: var(--accent); background: var(--panel); outline: none; }
   .badge {
     display: inline-flex; align-items: center; gap: 4px;
     padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 500;
@@ -99,19 +120,17 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
     border-radius: 8px; padding: 2px;
   }
   .seg button {
-    border: none; background: transparent; padding: 4px 10px; border-radius: 6px;
+    border: none; background: transparent; padding: 4px 9px; border-radius: 6px;
     cursor: pointer; font-size: 12px; color: var(--muted); font-weight: 600;
   }
   .seg button.active {
     background: var(--panel); color: var(--accent); box-shadow: 0 1px 2px rgba(0,0,0,.08);
   }
-  .chat-scroll, .search-pane {
-    flex: 1; overflow-y: auto; padding: 18px 22px;
-  }
+  .chat-scroll, .search-pane { flex: 1; overflow-y: auto; padding: 18px 22px; }
   .search-pane { display: none; }
   .search-bar {
-    max-width: 840px; margin: 0 auto 16px auto; display: flex; gap: 8px; flex-wrap: wrap;
-    background: var(--panel); padding: 12px; border-radius: 12px; border: 1px solid var(--border);
+    max-width: 840px; margin: 0 auto 14px auto; display: flex; gap: 8px; flex-wrap: wrap;
+    background: var(--panel); padding: 11px; border-radius: 12px; border: 1px solid var(--border);
   }
   .search-bar input {
     flex: 1; min-width: 220px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 13.5px;
@@ -125,7 +144,7 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
     padding: 12px 14px; margin-bottom: 10px;
   }
   .search-hit:hover { border-color: #93c5fd; }
-  .empty-state { max-width: 680px; margin: 40px auto; text-align: center; }
+  .empty-state { max-width: 680px; margin: 36px auto; text-align: center; }
   .empty-state h2 { margin: 0 0 8px 0; font-size: 19px; }
   .empty-state p { margin: 0 0 18px 0; color: var(--muted); }
   .sample-grid { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
@@ -153,8 +172,7 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
   .cite-pill {
     display: inline-block; padding: 1px 6px; margin: 0 2px; border-radius: 5px;
     background: var(--accent-soft); color: var(--accent); border: 1px solid #bfdbfe;
-    font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11px;
-    cursor: pointer;
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11px; cursor: pointer;
   }
   .cite-pill:hover { background: #dbeafe; }
   .meta-bar {
@@ -165,20 +183,15 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
     margin-top: 8px; background: var(--panel-alt); border: 1px solid var(--border);
     border-radius: 8px; padding: 8px 10px; font-size: 12px; font-family: ui-monospace, Consolas, monospace;
   }
-  .live-steps {
-    margin-top: 8px; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted);
-  }
+  .live-steps { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); }
   .live-step { display: flex; align-items: center; gap: 6px; }
   .live-step .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); display: inline-block; }
-  .composer {
-    background: var(--panel); border-top: 1px solid var(--border); padding: 11px 18px;
-  }
-  .composer-inner {
-    max-width: 840px; margin: 0 auto; display: flex; gap: 10px; align-items: flex-end;
-  }
+  .composer { background: var(--panel); border-top: 1px solid var(--border); padding: 10px 18px; }
+  .composer-inner { max-width: 840px; margin: 0 auto; display: flex; gap: 8px; align-items: flex-end; }
   .composer textarea {
-    flex: 1; resize: none; min-height: 44px; max-height: 150px; padding: 9px 12px;
+    flex: 1; resize: none; min-height: 44px; max-height: 168px; padding: 10px 12px;
     border: 1px solid var(--border); border-radius: 10px; font-family: inherit; font-size: 13.5px; outline: none;
+    overflow-y: auto;
   }
   .composer textarea:focus { border-color: var(--accent); }
   .tabs { display: flex; border-bottom: 1px solid var(--border); background: var(--panel-alt); }
@@ -215,9 +228,7 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
     padding: 10px; font-size: 12.5px; white-space: pre-wrap; max-height: 360px; overflow-y: auto;
   }
   .note-form { display: flex; gap: 6px; margin-bottom: 10px; }
-  .note-form input {
-    flex: 1; padding: 7px 9px; border: 1px solid var(--border); border-radius: 8px; font-size: 12.5px;
-  }
+  .note-form input { flex: 1; padding: 7px 9px; border: 1px solid var(--border); border-radius: 8px; font-size: 12.5px; }
   .note-item {
     padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 7px;
     background: var(--panel-alt); font-size: 12.5px;
@@ -229,7 +240,7 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
   }
   .modal-mask.open { display: flex; }
   .modal {
-    background: var(--panel); border-radius: 12px; width: 560px; max-width: 94vw;
+    background: var(--panel); border-radius: 12px; width: 580px; max-width: 94vw;
     max-height: 90vh; overflow-y: auto; padding: 20px; box-shadow: 0 20px 50px rgba(0,0,0,.2);
   }
   .modal h3 { margin: 0 0 12px 0; font-size: 16px; }
@@ -244,6 +255,27 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
   .hint { font-size: 12px; color: var(--muted); margin-top: 4px; }
   .spinner { display: inline-block; width: 13px; height: 13px; border: 2px solid #cbd5e1; border-top-color: var(--accent); border-radius: 50%; animation: spin .7s linear infinite; vertical-align: middle; margin-right: 6px; }
   @keyframes spin { to { transform: rotate(360deg); } }
+  .drop-overlay {
+    position: fixed; inset: 0; background: rgba(37, 99, 235, 0.14); backdrop-filter: blur(2px);
+    display: none; align-items: center; justify-content: center; z-index: 80; pointer-events: none;
+  }
+  .drop-overlay.active { display: flex; }
+  .drop-box {
+    background: var(--panel); border: 2.5px dashed var(--accent); border-radius: 16px;
+    padding: 36px 52px; text-align: center; box-shadow: 0 18px 40px rgba(37,99,235,.18);
+  }
+  .toast-wrap {
+    position: fixed; right: 20px; bottom: 20px; z-index: 90;
+    display: flex; flex-direction: column; gap: 8px; pointer-events: none;
+  }
+  .toast {
+    background: #0f172a; color: #fff; padding: 9px 14px; border-radius: 9px;
+    font-size: 12.5px; box-shadow: 0 8px 24px rgba(0,0,0,.22); max-width: 360px;
+    animation: fadeIn .18s ease;
+  }
+  .toast.ok { background: #15803d; }
+  .toast.error { background: #b91c1c; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
   @media (max-width: 1120px) {
     .app { grid-template-columns: 220px 1fr; }
     .inspector { display: none; }
@@ -251,29 +283,37 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
 </style>
 </head>
 <body>
-<div class="app">
+<div class="drop-overlay" id="dropOverlay">
+  <div class="drop-box">
+    <div style="font-size:30px;margin-bottom:8px;">📎</div>
+    <div style="font-size:16px;font-weight:700;color:var(--accent);">松开鼠标，立即解析并挂载到当前病例</div>
+    <div class="hint" style="margin-top:6px;">支持 Excel 叠构表 (.xlsx/.xls)、PDF 规格书、Word、CSV、TXT 与截图</div>
+  </div>
+</div>
+<div class="toast-wrap" id="toastWrap"></div>
+
+<div class="app" id="appRoot">
   <aside class="sidebar">
     <div class="brand">
       <h1><span>PCB 压合排查工作台</span><span class="badge">2.0</span></h1>
       <div class="sub" id="catalogInfo">正在连接本机服务…</div>
     </div>
     <div class="side-actions">
-      <button class="btn primary" style="flex:1" id="newCaseBtn">+ 新建病例</button>
-      <button class="btn" id="refreshCasesBtn" title="刷新病例列表">↻</button>
+      <div style="display:flex; gap:6px;">
+        <button class="btn primary" style="flex:1" id="newCaseBtn">+ 新建病例</button>
+        <button class="btn" id="refreshCasesBtn" title="刷新病例列表">↻</button>
+      </div>
+      <input type="text" class="side-search" id="caseFilterInput" placeholder="搜索病例编号或标题…" />
     </div>
     <div class="case-list" id="caseList"></div>
     <div class="side-footer">
-      <div style="display:flex; gap:6px;">
-        <button class="btn sm" style="flex:1;" id="exportReportBtn" disabled>📄 导出 MD</button>
-        <button class="btn sm" style="flex:1;" id="print8dBtn" disabled>🖨 8D 报告</button>
-      </div>
       <button class="btn" id="openSettingsBtn">⚙ 模型渠道与脱敏配置</button>
-      <button class="btn" id="openDoctorBtn">🩺 运行环境与自检</button>
-      <button class="btn" id="openMcpInfoBtn">🔌 MCP / 数字员工接入</button>
       <div style="display:flex; gap:6px;">
-        <button class="btn sm" style="flex:1;" id="createShortcutBtn" title="在桌面生成无黑框快捷方式">🖥 桌面图标</button>
-        <button class="btn sm danger" id="shutdownBtn" title="停止本机后台工作台服务">⏻ 退出服务</button>
+        <button class="btn sm" style="flex:1;" id="openDoctorBtn">🩺 自检</button>
+        <button class="btn sm" style="flex:1;" id="openMcpInfoBtn">🔌 MCP</button>
+        <button class="btn sm" style="flex:1;" id="createShortcutBtn" title="在桌面生成无黑框快捷方式">🖥 图标</button>
       </div>
+      <button class="btn sm danger" id="shutdownBtn" title="停止本机后台工作台服务">⏻ 退出工作台服务</button>
     </div>
   </aside>
 
@@ -281,18 +321,22 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
     <header class="topbar">
       <div class="topbar-left">
         <div class="seg" role="group" aria-label="工作台视图">
-          <button id="viewChatBtn" class="active">💬 智能排查</button>
-          <button id="viewSearchBtn">🔍 知识库直查</button>
+          <button id="viewChatBtn" class="active">💬 排查</button>
+          <button id="viewSearchBtn" title="快捷键 Ctrl+K">🔍 直查</button>
         </div>
-        <span class="topbar-title" id="activeCaseTitle">临时会话</span>
+        <input type="text" class="topbar-title-input" id="activeCaseTitleInput" value="临时会话" readonly title="选中病例后点击此处可直接改名" />
         <span class="badge" id="profileBadge" style="cursor:pointer;" title="点击切换或配置模型渠道">检测配置…</span>
       </div>
-      <div style="display:flex; align-items:center; gap:8px;" id="chatModeControls">
-        <div class="seg" role="group" aria-label="引擎模式">
+      <div class="topbar-right">
+        <button class="btn sm primary" id="promoteCaseBtn" style="display:none;" title="把当前临时对话保存为正式病例">💾 存为病例</button>
+        <button class="btn sm" id="exportReportBtn" style="display:none;">📄 MD</button>
+        <button class="btn sm" id="print8dBtn" style="display:none;">🖨 8D 报告</button>
+        <div class="seg" id="chatModeControls" role="group" aria-label="引擎模式">
           <button id="modeAgentBtn" class="active">脱敏 Agent</button>
-          <button id="modeLocalBtn">纯本地离线</button>
+          <button id="modeLocalBtn">纯本地</button>
         </div>
-        <button class="btn sm" id="clearHistoryBtn">清空上下文</button>
+        <button class="btn sm" id="clearHistoryBtn" title="清空记忆上下文（保留历史展示记录）">清空上下文</button>
+        <button class="btn sm" id="toggleInspectorBtn" title="展开/收起右侧辅助栏">◧</button>
       </div>
     </header>
 
@@ -300,7 +344,7 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
 
     <section class="search-pane" id="searchPane">
       <form class="search-bar" id="searchForm">
-        <input type="text" id="searchInput" placeholder="输入关键词毫秒级直查 7.8 万篇本地邮件、案例、叠构表、附件（如：IT-180A 白斑 / 压合曲线 / Tg）…" />
+        <input type="text" id="searchInput" placeholder="输入关键词毫秒级直查 7.8 万篇本地邮件、案例、叠构表、附件（Ctrl+K 快速切换）…" />
         <select id="searchDocType">
           <option value="">全部类型</option>
           <option value="CASE">CASE 案例</option>
@@ -320,8 +364,8 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
       <div id="caseFilesBar" style="max-width:840px;margin:0 auto 7px auto;display:none;flex-wrap:wrap;gap:6px;align-items:center;"></div>
       <div class="composer-inner">
         <input type="file" id="caseFileInput" style="display:none;" accept=".xlsx,.xlsm,.xls,.pdf,.docx,.pptx,.csv,.txt,.md,.png,.jpg,.jpeg" />
-        <button class="btn" id="uploadFileBtn" style="height:44px;" title="上传现场叠构表/规格书/压机日志到当前病例做对照">📎 附件</button>
-        <textarea id="questionInput" rows="2" placeholder="输入压合异常现象、现场补测结果、材料术语或叠构问题（Enter 发送，Shift+Enter 换行）…"></textarea>
+        <button class="btn" id="uploadFileBtn" style="height:44px;" title="点击或直接拖拽 Excel/PDF/规格书到窗口">📎 附件</button>
+        <textarea id="questionInput" rows="1" placeholder="描述压合异常、粘贴参数，或直接把叠构表/PDF 拖入窗口（Enter 发送，Shift+Enter 换行）…"></textarea>
         <button class="btn primary" id="sendBtn" style="height:44px; padding:0 18px;">发送</button>
       </div>
     </footer>
@@ -340,7 +384,7 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
 
 <!-- Settings Modal -->
 <div class="modal-mask" id="settingsModal">
-  <div class="modal" style="width:580px;">
+  <div class="modal">
     <h3>模型渠道与脱敏出境配置</h3>
     <div class="hint" style="margin-bottom:12px;">配置统一保存在本机 <code>.private/agent_profile.json</code>（Web、CLI 与 MCP 服务自动共享），密钥绝不回显明文。</div>
     <div class="field">
@@ -349,6 +393,13 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
         <select id="cfgProfileSelect" style="flex:1;"></select>
         <button class="btn sm" type="button" id="newProfileBtn">+ 新建渠道</button>
         <button class="btn sm" type="button" id="deleteProfileBtn">删除</button>
+      </div>
+    </div>
+    <div class="field" id="newProfileRow" style="display:none;">
+      <label>新渠道标识（字母/数字/下划线/短横线）</label>
+      <div style="display:flex; gap:6px;">
+        <input type="text" id="newProfileNameInput" placeholder="例如：newapi 或 local_ollama" />
+        <button class="btn sm primary" type="button" id="confirmNewProfileBtn">确认</button>
       </div>
     </div>
     <div class="field">
@@ -415,12 +466,12 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
   </div>
 </div>
 
-<!-- Feedback / Knowledge Reflow Modal -->
+<!-- Feedback Modal -->
 <div class="modal-mask" id="feedbackModal">
   <div class="modal">
     <h3>📝 现场结论沉淀 / 回答纠错回流</h3>
     <div class="hint" style="margin-bottom:12px;">
-      记录将绑定本轮回答指纹并加密锁写入本机 <code>.private/internal_pilot_feedback/</code>（绝不篡改只读知识库），供后续规则迭代与经验审核。
+      记录将绑定本轮回答指纹写入本机 <code>.private/internal_pilot_feedback/</code>（绝不修改只读知识库），下次遇到同类板材/缺陷时将自动置顶提示。
     </div>
     <div class="field">
       <label>反馈类型</label>
@@ -434,7 +485,7 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
     </div>
     <div class="field">
       <label>工程师核实结论 / 纠错说明</label>
-      <textarea id="fbText" rows="4" placeholder="例如：经切片与压机真空表复核，实际原因为板边流胶过快导致局部树脂饥饿，调整升温速率后验证改善。"></textarea>
+      <textarea id="fbText" rows="4" placeholder="例如：8层板 IT-180A 经切片与压机曲线复核，实测为板边流胶过快，降低升温速率后消除。"></textarea>
     </div>
     <div class="modal-foot">
       <button class="btn" type="button" id="closeFbBtn">取消</button>
@@ -445,7 +496,7 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
 
 <!-- Doctor Modal -->
 <div class="modal-mask" id="doctorModal">
-  <div class="modal" style="width:580px;">
+  <div class="modal">
     <h3>运行环境与知识库自检</h3>
     <div id="doctorBody" style="margin-top:10px;">正在检测…</div>
     <div class="modal-foot">
@@ -457,7 +508,7 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
 
 <!-- MCP Modal -->
 <div class="modal-mask" id="mcpModal">
-  <div class="modal" style="width:600px;">
+  <div class="modal">
     <h3>MCP / 数字员工一键接入配置</h3>
     <div class="hint" style="margin-bottom:10px;">
       <code>phase6_mcp.py</code> 已自动共享本机保存的模型渠道配置，外部客户端<strong>无需写入明文 API Key</strong>：
@@ -480,8 +531,10 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
 
 <script>
 const state = {
-  view: 'chat', // 'chat' | 'search'
+  view: 'chat',
   mode: 'agent',
+  allCases: [],
+  caseFilter: '',
   activeCaseId: null,
   activeCase: null,
   ephemeralTurns: [],
@@ -494,9 +547,10 @@ const state = {
   readerLoading: false,
   feedbackStats: null,
   feedbackTargetTurn: null,
-  activeTab: 'sop', // 'sop' | 'citations' | 'reader' | 'notes'
+  activeTab: 'sop',
   highlightedCite: null,
   sending: false,
+  abortCtrl: null,
   liveEvents: [],
   health: null,
   profile: null,
@@ -518,6 +572,28 @@ function esc(s) {
   return String(s || '')
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+function showToast(message, kind = 'info') {
+  const wrap = document.getElementById('toastWrap');
+  const el = document.createElement('div');
+  el.className = 'toast' + (kind === 'ok' ? ' ok' : (kind === 'error' ? ' error' : ''));
+  el.textContent = message;
+  wrap.appendChild(el);
+  setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .25s'; }, 2400);
+  setTimeout(() => el.remove(), 2700);
+}
+
+function autoResizeInput() {
+  const el = document.getElementById('questionInput');
+  el.style.height = 'auto';
+  el.style.height = Math.min(168, Math.max(44, el.scrollHeight)) + 'px';
+}
+
+function newCaseId() {
+  const d = new Date();
+  const pad = n => String(n).padStart(2, '0');
+  return `CASE_${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
 }
 
 function renderMarkdown(text) {
@@ -584,10 +660,10 @@ function updateProfileBadge() {
   const ch = p.active_profile || 'default';
   if (p.PCB_ALLOW_CLOUD_EGRESS && (p.has_api_key || p.PCB_ALLOW_LOCALHOST_HTTP) && p.PCB_LLM_MODEL) {
     badge.className = 'badge ok';
-    badge.textContent = `渠道 [${ch}] · ${p.PCB_LLM_MODEL} (${p.PCB_EGRESS_SCOPE || 'public_only'})`;
+    badge.textContent = `渠道 [${ch}] · ${p.PCB_LLM_MODEL}`;
   } else {
     badge.className = 'badge warn';
-    badge.textContent = `渠道 [${ch}] · 纯本地离线（点击配置模型）`;
+    badge.textContent = `渠道 [${ch}] · 纯本地离线`;
   }
 }
 
@@ -597,13 +673,15 @@ function switchView(view) {
   document.getElementById('viewSearchBtn').className = view === 'search' ? 'active' : '';
   document.getElementById('chatScroll').style.display = view === 'chat' ? 'block' : 'none';
   document.getElementById('composerBar').style.display = view === 'chat' ? 'block' : 'none';
-  document.getElementById('chatModeControls').style.display = view === 'chat' ? 'flex' : 'none';
+  document.getElementById('chatModeControls').style.display = view === 'chat' ? 'inline-flex' : 'none';
   document.getElementById('searchPane').style.display = view === 'search' ? 'block' : 'none';
   if (view === 'search') document.getElementById('searchInput').focus();
+  else document.getElementById('questionInput').focus();
 }
 
 async function openDocumentReader(docId) {
   if (!docId) return;
+  document.getElementById('appRoot').classList.remove('inspector-collapsed');
   state.activeTab = 'reader';
   state.readerLoading = true;
   renderInspector();
@@ -622,28 +700,73 @@ function prefillFollowup(promptText) {
   const inp = document.getElementById('questionInput');
   const clean = String(promptText || '').replace(/[？?]$/, '');
   inp.value = `补充现场情况（关于「${clean}」）：`;
+  autoResizeInput();
   inp.focus();
+}
+
+function renderCaseList() {
+  const list = document.getElementById('caseList');
+  list.innerHTML = '';
+  const kw = state.caseFilter.trim().toLowerCase();
+
+  if (!kw || '临时会话'.includes(kw)) {
+    const ep = document.createElement('div');
+    ep.className = 'case-item' + (!state.activeCaseId ? ' active' : '');
+    ep.innerHTML = `<div class="cid"><span>临时会话</span><span>${state.ephemeralTurns.length}轮</span></div>
+                    <div class="ctitle">随时可一键转存为正式病例</div>`;
+    ep.onclick = () => selectCase(null);
+    list.appendChild(ep);
+  }
+
+  for (const item of state.allCases) {
+    const hay = `${item.case_id} ${item.title || ''}`.toLowerCase();
+    if (kw && !hay.includes(kw)) continue;
+    const el = document.createElement('div');
+    el.className = 'case-item' + (state.activeCaseId === item.case_id ? ' active' : '');
+    const meta = item.attachments ? `${item.turns}轮·📎${item.attachments}` : `${item.turns}轮`;
+    el.innerHTML = `<div class="cid">
+        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(item.case_id)}</span>
+        <span style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
+          <span style="font-weight:400;color:var(--muted);font-size:11px;">${meta}</span>
+          <button type="button" class="case-del-btn" data-del="${esc(item.case_id)}" title="删除病例">×</button>
+        </span>
+      </div>
+      <div class="ctitle">${esc(item.title || item.case_id)}</div>`;
+    el.onclick = (e) => {
+      if (e.target.closest('.case-del-btn')) return;
+      selectCase(item.case_id);
+    };
+    const delBtn = el.querySelector('.case-del-btn');
+    delBtn.onclick = async (e) => {
+      e.stopPropagation();
+      if (!confirm(`确定永久删除病例 ${item.case_id} 及其现场附件吗？`)) return;
+      try {
+        await api('/api/cases/' + encodeURIComponent(item.case_id), { method: 'DELETE' });
+        showToast(`已删除病例 ${item.case_id}`, 'ok');
+        if (state.activeCaseId === item.case_id) await selectCase(null);
+        else await loadCases();
+      } catch (err) {
+        showToast('删除失败：' + err.message, 'error');
+      }
+    };
+    list.appendChild(el);
+  }
 }
 
 async function loadCases() {
   const data = await api('/api/cases');
-  const list = document.getElementById('caseList');
-  list.innerHTML = '';
-  const ep = document.createElement('div');
-  ep.className = 'case-item' + (!state.activeCaseId ? ' active' : '');
-  ep.innerHTML = `<div class="cid"><span>临时会话</span><span>${state.ephemeralTurns.length}轮</span></div>
-                  <div class="ctitle">不保存病例文件</div>`;
-  ep.onclick = () => selectCase(null);
-  list.appendChild(ep);
+  state.allCases = data.cases || [];
+  renderCaseList();
+}
 
-  for (const item of data.cases || []) {
-    const el = document.createElement('div');
-    el.className = 'case-item' + (state.activeCaseId === item.case_id ? ' active' : '');
-    el.innerHTML = `<div class="cid"><span>${esc(item.case_id)}</span><span>${item.turns}轮</span></div>
-                    <div class="ctitle">${esc(item.title || item.case_id)}</div>`;
-    el.onclick = () => selectCase(item.case_id);
-    list.appendChild(el);
-  }
+function syncTopbarActions() {
+  const titleInput = document.getElementById('activeCaseTitleInput');
+  const hasCase = !!state.activeCaseId;
+  document.getElementById('exportReportBtn').style.display = hasCase ? 'inline-flex' : 'none';
+  document.getElementById('print8dBtn').style.display = hasCase ? 'inline-flex' : 'none';
+  document.getElementById('promoteCaseBtn').style.display = (!hasCase && state.ephemeralTurns.length > 0) ? 'inline-flex' : 'none';
+  titleInput.readOnly = !hasCase;
+  titleInput.value = hasCase ? (state.activeCase.title || state.activeCase.case_id) : '临时会话';
 }
 
 async function selectCase(caseId) {
@@ -651,15 +774,10 @@ async function selectCase(caseId) {
   state.highlightedCite = null;
   if (!caseId) {
     state.activeCase = null;
-    document.getElementById('activeCaseTitle').textContent = '临时会话';
-    document.getElementById('exportReportBtn').disabled = true;
-    document.getElementById('print8dBtn').disabled = true;
   } else {
     state.activeCase = await api('/api/cases/' + encodeURIComponent(caseId));
-    document.getElementById('activeCaseTitle').textContent = `病例：${state.activeCase.case_id}`;
-    document.getElementById('exportReportBtn').disabled = false;
-    document.getElementById('print8dBtn').disabled = false;
   }
+  syncTopbarActions();
   renderCaseFilesBar();
   syncLastTurnInspector();
   await loadCases();
@@ -685,6 +803,7 @@ function renderCaseFilesBar() {
     el.onclick = async () => {
       try {
         const doc = await api(`/api/cases/${encodeURIComponent(state.activeCaseId)}/files/${encodeURIComponent(el.dataset.fid)}`);
+        document.getElementById('appRoot').classList.remove('inspector-collapsed');
         state.readerDoc = {
           document: { doc_id: doc.file_id, type: 'FIELD_FILE', title: doc.filename, text: doc.text || '' },
           related: { relationships: [] },
@@ -693,16 +812,17 @@ function renderCaseFilesBar() {
         state.activeTab = 'reader';
         renderInspector();
       } catch (e) {
-        alert('读取附件失败：' + e.message);
+        showToast('读取附件失败：' + e.message, 'error');
       }
     };
   });
   bar.querySelectorAll('.del-case-file').forEach(el => {
     el.onclick = async () => {
-      if (!confirm('确定从当前病例移除此现场附件？')) return;
       await api(`/api/cases/${encodeURIComponent(state.activeCaseId)}/files/${encodeURIComponent(el.dataset.fid)}`, { method: 'DELETE' });
       state.activeCase = await api('/api/cases/' + encodeURIComponent(state.activeCaseId));
       renderCaseFilesBar();
+      await loadCases();
+      showToast('已移除现场附件', 'ok');
     };
   });
 }
@@ -734,7 +854,7 @@ function renderChat() {
     box.innerHTML = `
       <div class="empty-state">
         <h2>PCB 压合知识库与受控排查数字员工</h2>
-        <p>实时展示查证轨迹、SOP 候选阻尼看板与原文附件阅读器；所有结论强制校验 EXC 引用。</p>
+        <p>直接输入现象或将 Excel 叠构表 / PDF 规格书拖入窗口；每条结论均可一键核对原文出处。</p>
         <div class="sample-grid">
           ${SAMPLES.map(q => `<button type="button" class="sample-chip" data-sample="${esc(q)}">${esc(q)}</button>`).join('')}
         </div>
@@ -742,6 +862,7 @@ function renderChat() {
     box.querySelectorAll('.sample-chip').forEach(btn => {
       btn.onclick = () => {
         document.getElementById('questionInput').value = btn.dataset.sample;
+        autoResizeInput();
         sendQuestion();
       };
     });
@@ -774,13 +895,13 @@ function renderChat() {
       : '';
 
     const badges = [
-      `路由: ${turn.route || '-'}`,
-      `模式: ${turn.answer_mode || '-'}`,
-      `出境: ${turn.data_egress || 'none'}`,
+      `${turn.route || '-'}`,
+      `${turn.answer_mode || '-'}`,
+      `出境:${turn.data_egress || 'none'}`,
     ];
     if (turn.elapsed_ms) badges.push(`${(turn.elapsed_ms / 1000).toFixed(1)}s`);
     if (turn.total_tokens) badges.push(`${turn.total_tokens} tok`);
-    if (turn.fallback_reason) badges.push(`回退: ${turn.fallback_reason}`);
+    if (turn.fallback_reason) badges.push(`回退:${turn.fallback_reason}`);
 
     const recalled = turn.recalled_experience || [];
     const recallHtml = recalled.length
@@ -801,7 +922,11 @@ function renderChat() {
         ${traceHtml}
         <div class="meta-bar">
           <div style="display:flex;flex-wrap:wrap;gap:5px;">${badges.map(b => `<span class="badge">${esc(b)}</span>`).join('')}</div>
-          ${canFeedback ? `<button type="button" class="btn sm fb-trigger" data-turn-idx="${idx}">📝 纠错 / 沉淀结论</button>` : ''}
+          <div style="display:flex;gap:5px;">
+            <button type="button" class="btn sm copy-ans-btn" data-turn-idx="${idx}">📋 复制</button>
+            <button type="button" class="btn sm retry-ans-btn" data-turn-idx="${idx}">🔄 重试</button>
+            ${canFeedback ? `<button type="button" class="btn sm fb-trigger" data-turn-idx="${idx}">📝 纠错/沉淀</button>` : ''}
+          </div>
         </div>
       </div>`;
     a.querySelectorAll('.open-recalled-case').forEach(btn => {
@@ -809,6 +934,7 @@ function renderChat() {
     });
     a.querySelectorAll('.cite-pill').forEach(pill => {
       pill.onclick = () => {
+        document.getElementById('appRoot').classList.remove('inspector-collapsed');
         state.lastCitations = turn.citations || state.lastCitations;
         state.activeTab = 'citations';
         state.highlightedCite = pill.dataset.cite;
@@ -817,6 +943,20 @@ function renderChat() {
     });
     a.querySelectorAll('.quick-chip').forEach(chip => {
       chip.onclick = () => prefillFollowup(chip.dataset.followup);
+    });
+    a.querySelectorAll('.copy-ans-btn').forEach(btn => {
+      btn.onclick = async () => {
+        await navigator.clipboard.writeText(turns[Number(btn.dataset.turnIdx)].answer || '');
+        showToast('已复制回答内容', 'ok');
+      };
+    });
+    a.querySelectorAll('.retry-ans-btn').forEach(btn => {
+      btn.onclick = () => {
+        const q = turns[Number(btn.dataset.turnIdx)].question || '';
+        document.getElementById('questionInput').value = q;
+        autoResizeInput();
+        sendQuestion();
+      };
     });
     a.querySelectorAll('.fb-trigger').forEach(btn => {
       btn.onclick = () => openFeedbackModal(turns[Number(btn.dataset.turnIdx)]);
@@ -898,7 +1038,7 @@ function renderInspector() {
         </div>
       </div>`;
     }
-    body.innerHTML = html || '<div class="hint" style="padding:20px;text-align:center;">发起缺陷排查提问后，此处将实时展示已锁定板材事实、反证降权候选条与交互式待核实清单。</div>';
+    body.innerHTML = html || '<div class="hint" style="padding:20px;text-align:center;">发起缺陷排查提问后，此处实时展示锁定板材事实、反证降权候选条与一键补录清单。</div>';
     body.querySelectorAll('[data-sop-fill]').forEach(btn => {
       btn.onclick = () => prefillFollowup(btn.dataset.sopFill);
     });
@@ -919,7 +1059,7 @@ function renderInspector() {
       return `<div class="cite-card${hl}" id="card_${esc(id)}">
         <div class="chead"><span>${esc(id)}</span><span>${esc(c.source_type || '')}</span></div>
         <div class="ctitle">${esc(c.title || '未命名来源')}</div>
-        <div class="ctext">${esc(c.text || '（本条历史归档仅保留引用标识，点击下方按钮读取全文）')}</div>
+        <div class="ctext">${esc(c.text || '（点击下方按钮读取完整正文）')}</div>
         ${docBtn ? `<div style="margin-top:7px;display:flex;justify-content:flex-end;">${docBtn}</div>` : ''}
       </div>`;
     }).join('');
@@ -939,7 +1079,7 @@ function renderInspector() {
       return;
     }
     if (!state.readerDoc) {
-      body.innerHTML = '<div class="hint" style="padding:20px;text-align:center;">在「引用」卡片或「🔍 知识库直查」结果中点击「📖 全文与附件」，即可在此阅读完整文档、附件解析内容与上下游关联图谱。</div>';
+      body.innerHTML = '<div class="hint" style="padding:20px;text-align:center;">在「引用」卡片或「🔍 直查」结果中点击「📖 全文与附件」，即可在此阅读完整文档、附件解析内容与关系链。</div>';
       return;
     }
     if (state.readerDoc.error) {
@@ -991,7 +1131,6 @@ function renderInspector() {
     return;
   }
 
-  // Notes & feedback ledger tab
   let html = '';
   if (state.activeCase) {
     html += `<form class="note-form" id="noteForm">
@@ -1003,16 +1142,16 @@ function renderInspector() {
       html += notes.map(n => `<div class="note-item"><div class="ts">${esc(n.timestamp)}</div><div>${esc(n.text)}</div></div>`).join('');
     }
   } else {
-    html += '<div class="hint" style="margin-bottom:12px;">新建或打开一个病例后可持久化记录现场备注并导出 Markdown 排查草稿。</div>';
+    html += '<div class="hint" style="margin-bottom:12px;">点击顶栏「💾 存为病例」或左侧「+ 新建病例」后可记录现场备注并导出 8D 报告。</div>';
   }
   const fbSummary = (state.feedbackStats || {}).summary || {};
   const fbItems = (state.feedbackStats || {}).items || [];
   html += `<div class="sop-section" style="margin-top:10px;">
     <h4><span>本机私有经验回流账本</span><span class="badge ok">${fbSummary.total_feedback || 0} 条</span></h4>
-    <div class="hint">在任意回答右下角点击「📝 纠错 / 沉淀结论」即可将现场验证结果记入待审账本。</div>
+    <div class="hint">在任意回答右下角点击「📝 纠错/沉淀」记入本机待审账本，后续同类问题自动置顶召回。</div>
     ${fbItems.slice(0, 5).map(item => `<div class="note-item" style="margin-top:6px;">
       <div class="ts">${esc(item.created_at || '')} · ${esc(item.kind)}</div>
-      <div style="font-family:monospace;font-size:11.5px;">${esc(item.feedback_id)} (指纹 ${esc(item.turn_fingerprint_prefix || '')})</div>
+      <div style="font-family:monospace;font-size:11.5px;">${esc(item.feedback_id)}</div>
     </div>`).join('')}
   </div>`;
   body.innerHTML = html;
@@ -1028,19 +1167,38 @@ function renderInspector() {
       });
       state.activeCase = await api('/api/cases/' + encodeURIComponent(state.activeCaseId));
       renderInspector();
+      showToast('已保存现场备注', 'ok');
     };
   }
 }
 
+function setSendingUi(active) {
+  state.sending = active;
+  const btn = document.getElementById('sendBtn');
+  if (active) {
+    btn.textContent = '⏹ 停止';
+    btn.className = 'btn danger';
+    btn.disabled = false;
+  } else {
+    btn.textContent = '发送';
+    btn.className = 'btn primary';
+    btn.disabled = false;
+  }
+}
+
 async function sendQuestion() {
-  if (state.sending) return;
+  if (state.sending) {
+    if (state.abortCtrl) state.abortCtrl.abort();
+    return;
+  }
   const input = document.getElementById('questionInput');
   const q = input.value.trim();
   if (!q) return;
   input.value = '';
-  state.sending = true;
+  autoResizeInput();
   state.liveEvents = [{ message: '提交问题至本机工作台…' }];
-  document.getElementById('sendBtn').disabled = true;
+  state.abortCtrl = new AbortController();
+  setSendingUi(true);
   renderChat();
 
   const payload = {
@@ -1055,6 +1213,7 @@ async function sendQuestion() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
+      signal: state.abortCtrl.signal,
     });
     if (!res.ok) {
       const errJson = await res.json().catch(() => ({}));
@@ -1128,11 +1287,13 @@ async function sendQuestion() {
         last.total_tokens = turn.total_tokens;
         last.fallback_reason = turn.fallback_reason;
       }
+      syncTopbarActions();
       await loadCases();
     } else {
       state.ephemeralTurns.push(turn);
       state.ephemeralHistory.push({ role: 'user', content: q });
       state.ephemeralHistory.push({ role: 'assistant', content: turn.answer.slice(0, 2800) });
+      syncTopbarActions();
       await loadCases();
     }
     state.lastCitations = turn.citations;
@@ -1142,15 +1303,84 @@ async function sendQuestion() {
     if (turn.sop) state.activeTab = 'sop';
     state.highlightedCite = null;
   } catch (e) {
-    alert('请求失败：' + e.message);
+    if (e.name === 'AbortError') {
+      input.value = q;
+      autoResizeInput();
+      showToast('已停止生成，原问题已回填输入框');
+    } else {
+      showToast('请求失败：' + e.message, 'error');
+    }
   } finally {
-    state.sending = false;
+    state.abortCtrl = null;
     state.liveEvents = [];
-    document.getElementById('sendBtn').disabled = false;
+    setSendingUi(false);
     renderChat();
     renderInspector();
   }
 }
+
+async function uploadCaseFile(file) {
+  if (!file) return;
+  if (file.size > 12 * 1024 * 1024) { showToast('单个文件不能超过 12 MB', 'error'); return; }
+  if (!state.activeCaseId) {
+    const cid = newCaseId();
+    await api('/api/cases', { method: 'POST', body: JSON.stringify({ case_id: cid, title: file.name }) });
+    await selectCase(cid);
+  }
+  const btn = document.getElementById('uploadFileBtn');
+  btn.disabled = true;
+  btn.textContent = '解析中…';
+  try {
+    const buf = await file.arrayBuffer();
+    let binary = '';
+    const bytes = new Uint8Array(buf);
+    for (let i = 0; i < bytes.length; i += 8192) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    }
+    const entry = await api(`/api/cases/${encodeURIComponent(state.activeCaseId)}/files`, {
+      method: 'POST',
+      body: JSON.stringify({ filename: file.name, content_base64: btoa(binary) }),
+    });
+    state.activeCase = await api('/api/cases/' + encodeURIComponent(state.activeCaseId));
+    renderCaseFilesBar();
+    await loadCases();
+    showToast(`已解析并挂载 ${entry.filename}（${entry.chars} 字）`, 'ok');
+  } catch (err) {
+    showToast('文件解析失败：' + err.message, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '📎 附件';
+  }
+}
+
+// Drag & Drop anywhere on window
+let dragDepth = 0;
+window.addEventListener('dragenter', (e) => {
+  if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) {
+    e.preventDefault();
+    dragDepth++;
+    document.getElementById('dropOverlay').classList.add('active');
+  }
+});
+window.addEventListener('dragover', (e) => {
+  if (dragDepth > 0) e.preventDefault();
+});
+window.addEventListener('dragleave', () => {
+  if (dragDepth > 0) dragDepth--;
+  if (dragDepth === 0) document.getElementById('dropOverlay').classList.remove('active');
+});
+window.addEventListener('drop', async (e) => {
+  e.preventDefault();
+  dragDepth = 0;
+  document.getElementById('dropOverlay').classList.remove('active');
+  const files = e.dataTransfer && e.dataTransfer.files;
+  if (files && files.length) {
+    switchView('chat');
+    for (const f of Array.from(files).slice(0, 4)) {
+      await uploadCaseFile(f);
+    }
+  }
+});
 
 // Direct search pane
 document.getElementById('searchForm').onsubmit = async (e) => {
@@ -1189,6 +1419,7 @@ document.getElementById('searchForm').onsubmit = async (e) => {
       btn.onclick = () => {
         switchView('chat');
         document.getElementById('questionInput').value = `读取文档及附件 ${btn.dataset.doc}`;
+        autoResizeInput();
         sendQuestion();
       };
     });
@@ -1202,15 +1433,14 @@ function openFeedbackModal(turn) {
   state.feedbackTargetTurn = turn;
   document.getElementById('fbText').value = '';
   document.getElementById('feedbackModal').classList.add('open');
+  document.getElementById('fbText').focus();
 }
-document.getElementById('closeFbBtn').onclick = () => {
-  document.getElementById('feedbackModal').classList.remove('open');
-};
+document.getElementById('closeFbBtn').onclick = () => document.getElementById('feedbackModal').classList.remove('open');
 document.getElementById('submitFbBtn').onclick = async () => {
   const turn = state.feedbackTargetTurn;
   if (!turn) return;
   const text = document.getElementById('fbText').value.trim();
-  if (!text) { alert('请填写核实结论或纠错说明。'); return; }
+  if (!text) { showToast('请填写核实结论或纠错说明', 'error'); return; }
   try {
     const receipt = await api('/api/feedback', {
       method: 'POST',
@@ -1229,19 +1459,79 @@ document.getElementById('submitFbBtn').onclick = async () => {
     document.getElementById('feedbackModal').classList.remove('open');
     state.activeTab = 'notes';
     renderInspector();
-    alert(`已写入本机私有回流账本：${receipt.feedback_id}`);
+    showToast(`已写入私有回流账本：${receipt.feedback_id}`, 'ok');
   } catch (e) {
-    alert('提交失败：' + e.message);
+    showToast('提交失败：' + e.message, 'error');
   }
 };
 
-// Desktop shortcut & graceful shutdown
+// Case inline rename, instant create, promote ephemeral session
+document.getElementById('newCaseBtn').onclick = async () => {
+  const cid = newCaseId();
+  try {
+    await api('/api/cases', { method: 'POST', body: JSON.stringify({ case_id: cid }) });
+    await selectCase(cid);
+    switchView('chat');
+    showToast(`已新建病例 ${cid}`, 'ok');
+  } catch (e) {
+    showToast('创建失败：' + e.message, 'error');
+  }
+};
+document.getElementById('promoteCaseBtn').onclick = async () => {
+  if (!state.ephemeralTurns.length) return;
+  const cid = newCaseId();
+  try {
+    await api('/api/cases', {
+      method: 'POST',
+      body: JSON.stringify({
+        case_id: cid,
+        turns: state.ephemeralTurns,
+        history: state.ephemeralHistory,
+      }),
+    });
+    state.ephemeralTurns = [];
+    state.ephemeralHistory = [];
+    await selectCase(cid);
+    showToast(`已将临时会话存为病例 ${cid}`, 'ok');
+  } catch (e) {
+    showToast('保存失败：' + e.message, 'error');
+  }
+};
+const titleInputEl = document.getElementById('activeCaseTitleInput');
+async function commitTitleRename() {
+  if (!state.activeCaseId) return;
+  const newTitle = titleInputEl.value.trim();
+  if (!newTitle || newTitle === (state.activeCase.title || '')) return;
+  try {
+    state.activeCase = await api(`/api/cases/${encodeURIComponent(state.activeCaseId)}/rename`, {
+      method: 'POST', body: JSON.stringify({ title: newTitle }),
+    });
+    await loadCases();
+    showToast('病例标题已更新', 'ok');
+  } catch (e) {
+    showToast('改名失败：' + e.message, 'error');
+  }
+}
+titleInputEl.addEventListener('blur', commitTitleRename);
+titleInputEl.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); titleInputEl.blur(); }
+});
+
+document.getElementById('caseFilterInput').addEventListener('input', (e) => {
+  state.caseFilter = e.target.value;
+  renderCaseList();
+});
+
+// Topbar & sidebar actions
+document.getElementById('toggleInspectorBtn').onclick = () => {
+  document.getElementById('appRoot').classList.toggle('inspector-collapsed');
+};
 document.getElementById('createShortcutBtn').onclick = async () => {
   try {
     const res = await api('/api/desktop-shortcut', { method: 'POST', body: '{}' });
-    alert('已在桌面创建无黑框快捷方式：\n' + res.shortcut_path);
+    showToast('桌面快捷方式已创建：' + res.shortcut_path, 'ok');
   } catch (e) {
-    alert('创建快捷方式失败：' + e.message);
+    showToast('创建快捷方式失败：' + e.message, 'error');
   }
 };
 document.getElementById('shutdownBtn').onclick = async () => {
@@ -1251,14 +1541,14 @@ document.getElementById('shutdownBtn').onclick = async () => {
     document.body.innerHTML = '<div style="display:flex;height:100vh;align-items:center;justify-content:center;font-family:sans-serif;color:#475569;"><h2>PCB 压合排查工作台服务已安全停止，可直接关闭此窗口。</h2></div>';
     window.close();
   } catch (e) {
-    alert('停止失败：' + e.message);
+    showToast('停止失败：' + e.message, 'error');
   }
 };
 
-// Bindings
 document.getElementById('viewChatBtn').onclick = () => switchView('chat');
 document.getElementById('viewSearchBtn').onclick = () => switchView('search');
 document.getElementById('sendBtn').onclick = sendQuestion;
+document.getElementById('questionInput').addEventListener('input', autoResizeInput);
 document.getElementById('questionInput').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault();
@@ -1279,18 +1569,7 @@ document.getElementById('tabSop').onclick = () => { state.activeTab = 'sop'; ren
 document.getElementById('tabCitations').onclick = () => { state.activeTab = 'citations'; renderInspector(); };
 document.getElementById('tabReader').onclick = () => { state.activeTab = 'reader'; renderInspector(); };
 document.getElementById('tabNotes').onclick = () => { state.activeTab = 'notes'; renderInspector(); };
-document.getElementById('refreshCasesBtn').onclick = loadCases;
-document.getElementById('newCaseBtn').onclick = async () => {
-  const def = 'CASE_' + new Date().toISOString().slice(0,10).replace(/-/g,'') + '_' + String(Date.now()).slice(-3);
-  const cid = prompt('输入新病例编号（字母/数字/下划线/短横线）：', def);
-  if (!cid || !cid.trim()) return;
-  try {
-    await api('/api/cases', { method: 'POST', body: JSON.stringify({ case_id: cid.trim() }) });
-    await selectCase(cid.trim());
-  } catch (e) {
-    alert('创建失败：' + e.message);
-  }
-};
+document.getElementById('refreshCasesBtn').onclick = async () => { await loadCases(); showToast('病例列表已刷新'); };
 document.getElementById('clearHistoryBtn').onclick = async () => {
   if (state.activeCaseId) {
     await api(`/api/cases/${encodeURIComponent(state.activeCaseId)}/clear`, { method: 'POST', body: '{}' });
@@ -1298,7 +1577,7 @@ document.getElementById('clearHistoryBtn').onclick = async () => {
   } else {
     state.ephemeralHistory = [];
   }
-  alert('本病例对话上下文已清空（历史回合记录保留）。');
+  showToast('对话上下文已清空（展示记录保留）', 'ok');
 };
 document.getElementById('exportReportBtn').onclick = () => {
   if (!state.activeCaseId) return;
@@ -1308,48 +1587,18 @@ document.getElementById('print8dBtn').onclick = () => {
   if (!state.activeCaseId) return;
   window.open(`/api/cases/${encodeURIComponent(state.activeCaseId)}/report.html`, '_blank');
 };
-document.getElementById('uploadFileBtn').onclick = async () => {
-  if (!state.activeCaseId) {
-    const autoId = 'CASE_' + new Date().toISOString().slice(0,10).replace(/-/g,'') + '_' + String(Date.now()).slice(-3);
-    await api('/api/cases', { method: 'POST', body: JSON.stringify({ case_id: autoId }) });
-    await selectCase(autoId);
-  }
-  document.getElementById('caseFileInput').click();
-};
+document.getElementById('uploadFileBtn').onclick = () => document.getElementById('caseFileInput').click();
 document.getElementById('caseFileInput').onchange = async (e) => {
   const file = e.target.files && e.target.files[0];
   e.target.value = '';
-  if (!file || !state.activeCaseId) return;
-  if (file.size > 12 * 1024 * 1024) { alert('单个文件不能超过 12 MB。'); return; }
-  const btn = document.getElementById('uploadFileBtn');
-  btn.disabled = true;
-  btn.textContent = '解析中…';
-  try {
-    const buf = await file.arrayBuffer();
-    let binary = '';
-    const bytes = new Uint8Array(buf);
-    for (let i = 0; i < bytes.length; i += 8192) {
-      binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
-    }
-    const b64 = btoa(binary);
-    await api(`/api/cases/${encodeURIComponent(state.activeCaseId)}/files`, {
-      method: 'POST',
-      body: JSON.stringify({ filename: file.name, content_base64: b64 }),
-    });
-    state.activeCase = await api('/api/cases/' + encodeURIComponent(state.activeCaseId));
-    renderCaseFilesBar();
-  } catch (err) {
-    alert('文件解析失败：' + err.message);
-  } finally {
-    btn.disabled = false;
-    btn.textContent = '📎 附件';
-  }
+  if (file) await uploadCaseFile(file);
 };
 
 // Settings modal
 let editingProfileName = 'default';
 function fillSettingsForm(p) {
   editingProfileName = p.active_profile || 'default';
+  document.getElementById('newProfileRow').style.display = 'none';
   const sel = document.getElementById('cfgProfileSelect');
   sel.innerHTML = '';
   const profiles = (p.profiles && p.profiles.length)
@@ -1382,7 +1631,7 @@ function fillSettingsForm(p) {
   document.getElementById('cfgKeyEnv').value = p.PCB_LLM_API_KEY_ENV || 'DEEPSEEK_API_KEY';
   document.getElementById('cfgApiKey').value = '';
   document.getElementById('cfgKeyStatus').textContent = p.has_api_key
-    ? `状态：渠道 [${editingProfileName}] 已保存密钥（或环境变量）；留空则保持不变。`
+    ? `状态：渠道 [${editingProfileName}] 已保存密钥；留空则保持不变。`
     : `状态：渠道 [${editingProfileName}] 尚未保存密钥。`;
   const probeBox = document.getElementById('probeResultBox');
   probeBox.style.display = 'none';
@@ -1430,9 +1679,17 @@ document.getElementById('cfgPresetSelect').onchange = (e) => {
   document.getElementById('cfgKeyEnv').value = pr.PCB_LLM_API_KEY_ENV;
 };
 document.getElementById('newProfileBtn').onclick = () => {
-  const raw = prompt('输入新渠道标识（字母/数字/下划线/短横线）：', 'channel_2');
-  if (!raw || !raw.trim()) return;
-  editingProfileName = raw.trim();
+  const row = document.getElementById('newProfileRow');
+  row.style.display = row.style.display === 'none' ? 'block' : 'none';
+  document.getElementById('newProfileNameInput').focus();
+};
+document.getElementById('confirmNewProfileBtn').onclick = () => {
+  const raw = document.getElementById('newProfileNameInput').value.trim();
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/.test(raw)) {
+    showToast('渠道标识须为字母/数字/下划线/短横线', 'error');
+    return;
+  }
+  editingProfileName = raw;
   const sel = document.getElementById('cfgProfileSelect');
   const opt = document.createElement('option');
   opt.value = editingProfileName;
@@ -1441,6 +1698,8 @@ document.getElementById('newProfileBtn').onclick = () => {
   sel.appendChild(opt);
   document.getElementById('cfgLabel').value = editingProfileName;
   document.getElementById('cfgApiKey').value = '';
+  document.getElementById('newProfileRow').style.display = 'none';
+  document.getElementById('newProfileNameInput').value = '';
 };
 document.getElementById('deleteProfileBtn').onclick = async () => {
   if (!confirm(`确定删除渠道 [${editingProfileName}] 吗？`)) return;
@@ -1449,6 +1708,7 @@ document.getElementById('deleteProfileBtn').onclick = async () => {
   });
   updateProfileBadge();
   fillSettingsForm(state.profile);
+  showToast('渠道已删除', 'ok');
 };
 document.getElementById('testConnBtn').onclick = async () => {
   const box = document.getElementById('probeResultBox');
@@ -1474,8 +1734,9 @@ document.getElementById('saveSettingsBtn').onclick = async () => {
     state.profile = await api('/api/profile', { method: 'POST', body: JSON.stringify(collectSettingsPayload()) });
     updateProfileBadge();
     document.getElementById('settingsModal').classList.remove('open');
+    showToast(`渠道 [${state.profile.active_profile}] 已保存并激活`, 'ok');
   } catch (e) {
-    alert('保存失败：' + e.message);
+    showToast('保存失败：' + e.message, 'error');
   }
 };
 
@@ -1523,19 +1784,34 @@ document.getElementById('openMcpInfoBtn').onclick = async () => {
 };
 document.getElementById('copyStdioMcpBtn').onclick = async () => {
   await navigator.clipboard.writeText(document.getElementById('mcpStdioPre').textContent);
-  document.getElementById('copyStdioMcpBtn').textContent = '已复制 ✓';
-  setTimeout(() => { document.getElementById('copyStdioMcpBtn').textContent = '复制 JSON'; }, 1500);
+  showToast('已复制 stdio MCP 免密钥配置', 'ok');
 };
 document.getElementById('copyHttpMcpBtn').onclick = async () => {
   await navigator.clipboard.writeText(document.getElementById('mcpInfoPre').textContent);
-  document.getElementById('copyHttpMcpBtn').textContent = '已复制 ✓';
-  setTimeout(() => { document.getElementById('copyHttpMcpBtn').textContent = '复制 JSON'; }, 1500);
+  showToast('已复制 Streamable HTTP MCP 配置', 'ok');
 };
 document.getElementById('closeMcpBtn').onclick = () => document.getElementById('mcpModal').classList.remove('open');
+
+// Global keyboard shortcuts & backdrop click to close modals
+document.querySelectorAll('.modal-mask').forEach(mask => {
+  mask.addEventListener('click', (e) => {
+    if (e.target === mask) mask.classList.remove('open');
+  });
+});
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    document.querySelectorAll('.modal-mask.open').forEach(m => m.classList.remove('open'));
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    switchView(state.view === 'search' ? 'chat' : 'search');
+  }
+});
 
 (async () => {
   await loadHealthAndProfile();
   await loadCases();
+  syncTopbarActions();
   renderChat();
   renderInspector();
 })();
