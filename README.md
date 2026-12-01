@@ -1,113 +1,167 @@
-# PCB 压合助手
+<div align="center">
 
-把本机的邮件、附件和工艺资料整理成可查询的本地知识库。查资料、排查压合缺陷时，每个结论都能追回到原文的具体位置。
+# PCB 压合助手 (PCB Lamination Assistant)
 
-![CI](https://github.com/fyyo/pcb-assistant/actions/workflows/ci.yml/badge.svg?branch=main)
-![License](https://img.shields.io/badge/license-Apache--2.0-blue)
+**面向 PCB 压合工艺的本地只读知识库、受控排查工作台与双协议 MCP 数字员工底座**
 
-## 为什么需要它
+*每一条排查结论可追回原文偏移 · 每一条出境摘录经二次脱敏零残留校验 · 证据不足只列缺口绝不瞎猜*
 
-- 关键资料散落在邮件、附件和表格里，找一份叠构表要先想起是谁发的。
-- 排查白斑、分层、缺胶、空洞、翘曲时，结论往往没有出处，事后无法复核。
-- 通用大模型答得很像，但说不清这条结论来自哪份文件、哪一行、哪个字段。
+[![CI](https://github.com/fyyo/pcb-assistant/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/fyyo/pcb-assistant/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue)
+![License](https://img.shields.io/badge/license-Apache--2.0-green)
+![Core](https://img.shields.io/badge/core-zero%20external%20deps-teal)
+![MCP](https://img.shields.io/badge/MCP-stdio%20%2B%20Streamable%20HTTP-purple)
 
-这个项目把资料落到本机 Catalog，回答时附带原文摘录、字符偏移和引用；资料不足时列出证据缺口，而不是补全猜测。
+</div>
 
-## 能做什么
+---
 
-| 能力 | 说明 | 可以这样问 |
+## 为什么做这个项目？
+
+在 PCB 压合现场，排查白斑、分层、缺胶、空洞、翘曲或核对叠构表时，常见三个死结：
+
+| 常见做法 | 现场痛点 | PCB 压合助手的解法 |
 | --- | --- | --- |
-| 缺陷排查 | 围绕白斑、分层、缺胶、空洞、翘曲，整理候选原因、正常观测排除项、检查方向和待补信息 | 8层板 IT-180A 压合后板边出现白斑，真空曲线正常，怎么排查？ |
-| 材料与叠构查询 | 查 PP、树脂含量、介厚等；按工作表、行列、区块定位原文；支持连续追问 | 这份叠构表右侧第 12 行的介厚有没有单位？ |
-| 材料术语解释 | Tg／Td／RF／GT 等别名解析、定义与适用条件，缺条件时单独列出未核实的子问题 | Tg 和 Td 在这份材料表里分别指什么？ |
-| 多步受控 Agent | 可选经本地脱敏网关调用兼容 API，沿两跳关系链自动追查关联附件并强制核验引用与数字依据 | — |
-| 本机 Web 工作台 | 零新增依赖网页工作台（持久化病例、点击 `EXC_` 看原文、导出 Markdown 排查草稿） | — |
-| 资料整理 | 本机邮件脱敏、附件解析、CPU OCR、增量入库、备份与恢复 | — |
+| **翻邮件 / 共享盘** | 资料散落在上万封历史邮件、Excel 叠构表和扫描 PDF 里，找一份记录要先想起是谁发的 | 离线构建本机只读 SQLite Catalog（全文索引 + `CASE ↔ MAIL ↔ ATTACHMENT ↔ KNOWLEDGE` 关系图谱），**0.1 秒直查原文** |
+| **直接问通用大模型** | 答得头头是道，却说不清哪句出自哪份文件，甚至编造温度、压力和标准号 | **强制引用白名单 + 数值依据核验**：所有判断必须挂真实 `[EXC_...]` 摘录，严禁编造摘录外数字，证据不足明确列缺口 |
+| **把工厂资料传云端 RAG** | 邮件含客户名、料号、人名、邮箱等敏感信息，无法直接上传公有云 | **默认 100% 纯本地离线**；显式开启外部模型时，先经本机 NER + 敏感词 **二次脱敏零残留守卫（`EgressGuard`）**，校验不过自动回退本地确定性回答 |
 
-支持浏览器本机工作台、命令行单次问答与连续对话，也可以通过 stdio 或 Streamable HTTP MCP 接进外部 Agent 与数字员工平台。
+---
+
+## 核心能力与工作台 2.0
+
+### 1. 零依赖本地桌面工作台（无黑框应用模式）
+双击 [PCB压合工作台.vbs](PCB压合工作台.vbs) 静默拉起本机服务，自动以独立应用窗口打开（支持一键生成桌面图标与右上角安全退出）：
+
+- **SSE 实时查证轨迹**：不再干等转圈，气泡内实时滚动推送执行步骤（`提取板材事实 → 反证排除 → 检索证据 → 两跳追查附件 → 脱敏与引用核验`）。
+- **结构化 SOP 病例看板**：自动提取板材、层数、发生位置与绿色「已排除/正常」观测标签；对与现场正常数据矛盾的候选原因自动施加**反证阻尼降权**，并将待核实项渲染为**一键点选追问芯片**。
+- **NotebookLM 式原文与附件阅读器**：点击任意 `[EXC_...]` 引用或检索命中，在右侧直接展开完整邮件正文、关联解析附件、相似历史案例与上下游关系链。
+- **双模顶栏 + 私有经验回流**：一键在 **「💬 智能排查」** 与 **「🔍 知识库直查」** 间切换；支持持久化病例管理、导出 Markdown 排查草稿，以及绑定回答指纹的私有纠错/经验回流账本（写入 `.private/`，绝不污染只读主库）。
+- **多渠道网关管理与连通实测**：图形化保存多套渠道（DeepSeek / NewAPI 兼容网关 / 本机 Ollama / OpenAI Responses / 纯离线），支持保存前 **「⚡ 测试连接」** 与 **「🩺 环境自检」**。
+
+### 2. 有界受控 Agent 与双协议 MCP 数字员工底座
+- **两跳证据深挖**：不仅搜邮件正文，还能沿 `CASE_ → MAIL_ → ATTACHMENT_ → KNOWLEDGE_` 关系链自动追查关联附件与叠构表摘录。
+- **双协议开箱即用**：同时提供本地 **stdio MCP**（[phase6_mcp.py](phase6_mcp.py)）与 **Streamable HTTP MCP**（`POST /mcp`）及 JSON REST API（`POST /api/answer`），可直接接入 Claude Desktop、Cursor、Cherry Studio、Dify、MaxKB、FastGPT、Open WebUI 及企业 IM 机器人。
+- **免密钥外部接入**：`phase6_mcp.py` 自动共享本机 `.private/agent_profile.json` 与 `.env` 配置，外部 MCP 客户端 JSON 中无需写入明文 API Key。
+
+---
+
+## 系统架构与安全闭环
+
+```mermaid
+flowchart LR
+    U["工程师 / 外部 Agent<br/>桌面工作台 · CLI · MCP"] --> G["范围门禁 & 病例事实提取<br/>(正常观测反证阻尼)"]
+    G --> DB[("本机只读 SQLite Catalog<br/>全文索引 + 附件两跳关系链")]
+    DB --> L["本地确定性回答 / 诊断<br/>(默认零网络 · 零模型依赖)"]
+    L -. "可选显式开启外部模型" .-> E["EgressGuard 二次脱敏守卫<br/>(NER + 敏感词零残留 + 预算上限)"]
+    E --> LLM["受控有界 Agent 循环<br/>DeepSeek / NewAPI / Ollama / OpenAI"]
+    LLM --> V["确定性输出校验<br/>EXC_ 引用白名单 · 数值依据 · 零残留"]
+    V -- "通过" --> OUT["结构化排查结论 + 可溯源引用"]
+    V -- "任一失败自动回退" --> L
+    OUT --> FB[("本机私有病例 & 经验回流账本<br/>.private/（绝不回写主库）")]
+```
+
+---
+
+## 排查效果示意
+
+> **提问**：`8层板 IT-180A 压合后板边出现白斑，真空曲线正常，怎么排查？`
+
+系统会自动完成本地事实抽取、正常观测排除、证据检索与引用核验，输出结构化草稿：
+
+- **SOP 看板自动锁定**：`缺陷: 白斑` · `板材: IT-180A` · `叠构: 8层板` · `位置: 板边` · `已排除/正常: 真空曲线正常`
+- **候选原因排序**：自动将「真空系统失压/抽真空不足」标记为 **反证阻尼降权**，优先呈现「板边流胶过快导致局部树脂饥饿 / 压合升温与加压窗口偏离 / 半固化片吸湿或老化」等有库内 `[EXC_...]` 摘录支撑的方向
+- **交互式待补项**：自动生成可点击追问芯片（如切片分层位置、板边与板中介质厚度差异、压机压力曲线及 PP 烘烤/存储记录），并明确标注**仅作排查辅助，不作为已批准生产工艺参数**
+
+---
 
 ## 快速开始
 
-已有本地知识库时，装核心依赖即可查询。下面以 Windows PowerShell 为例，Linux 把 `.venv\Scripts\python.exe` 换成 `.venv/bin/python`。
+> **说明**：本仓库仅包含源码、接口契约与合成测试，**不包含任何真实邮件、附件、数据库或模型权重**。首次使用需用自有资料构建 Catalog（见 [资料处理指南](docs/DATA_PIPELINE.md)），或指定已有 Catalog 目录。
+
+### 方式一：Windows 桌面应用一键启动（推荐）
 
 ```powershell
 git clone https://github.com/fyyo/pcb-assistant.git
 cd pcb-assistant
 
-# 可选：一键创建 .venv 并安装核心中文分词（Windows 也可直接执行 start_workbench.bat --init-venv）
+# 1. 初始化虚拟环境并安装核心中文分词（可选；核心检索与工作台本身零第三方依赖）
+start_workbench.bat --init-venv
+
+# 2. 一键环境与知识库体检
+start_workbench.bat --doctor
+
+# 3. 直接双击根目录 PCB压合工作台.vbs 启动无黑框独立窗口
+#    或在工作台左下角点击「🖥 桌面图标」生成桌面快捷方式
+```
+
+### 方式二：标准 Python 包安装与命令行
+
+支持 Python 3.11 / 3.12 / 3.13（Windows / Linux）：
+
+```powershell
 python -m venv .venv
 .venv\Scripts\python.exe -m pip install -e ".[core]"
 
-# 环境与知识库自检（加 --probe-llm 可一并测试模型网关连通性）
-.venv\Scripts\python.exe -X utf8 -B knowledge_catalog.py --catalog data/my_catalog doctor
+# 环境与知识库自检（加 --probe-llm 可同步实测当前激活模型渠道）
+pcb-assistant --catalog data/my_catalog doctor
 
-# 方式一：Windows 直接双击 PCB压合工作台.vbs（无黑框独立桌面应用窗口），或运行 start_workbench.bat
-.venv\Scripts\python.exe -X utf8 -B knowledge_catalog.py --catalog data/my_catalog web --desktop --reuse-running --auto-port
+# 启动本机 Web 工作台 + /mcp HTTP 端点
+pcb-assistant --catalog data/my_catalog web --desktop --reuse-running --auto-port
 
-# 方式二：命令行确定性问答（--model off 不依赖任何模型权重）
-.venv\Scripts\python.exe -X utf8 -B knowledge_catalog.py --catalog data/my_catalog chat "压合后板边出现白斑，先核对什么？" --model off
+# 纯本地命令行确定性问答（零外部请求、零模型依赖）
+pcb-assistant --catalog data/my_catalog chat "压合后板边出现白斑，先核对什么？" --model off
 ```
 
-还没有知识库？从自己的资料建一个，步骤见[资料处理](docs/DATA_PIPELINE.md)。**本仓库只提供源码，不含邮件、附件、数据库或模型。**
+### 配置外部模型（可选）
 
-## 接入 Agent 与数字员工
+配置遵循统一优先级：**命令行参数 > 环境变量 > 本机 `.env`（参考 [.env.example](.env.example)）> `.private/agent_profile.json` 激活渠道 > 默认纯本地离线**。最简单的方式是直接在工作台点击 **「⚙ 模型渠道与脱敏配置」** 套用预设模板并点击 **「⚡ 测试连接」**。
 
-任何支持本地 stdio MCP 的客户端都可以启动这个服务（默认仅暴露唯一入口 `pcb_answer`，也可加 `--toolset agent` 开放全部 8 个只读工具）：
+---
 
-```powershell
-.venv\Scripts\python.exe -X utf8 -B phase6_mcp.py --catalog data/my_catalog
-.venv\Scripts\python.exe -X utf8 -B phase6_mcp.py --catalog data/my_catalog --toolset agent
-```
+## 接入外部 Agent 与数字员工平台
 
-需要接入只支持 HTTP 的平台（如 Dify、MaxKB、FastGPT、Open WebUI 或企业 IM 数字员工）时，`knowledge_catalog.py ... web` 同时在本机暴露 `POST /mcp`（MCP Streamable HTTP）与 `POST /api/answer`。配置、脱敏出境开关、多轮历史与返回结构见 [MCP 与工作台指南](docs/UNIFIED_PCB_ASSISTANT.md)。
+1. **本地 stdio MCP**（Claude Desktop / Cursor / Cherry Studio 等，自动复用本机渠道配置，**无需在客户端写明文 Key**）：
+   ```powershell
+   # 默认仅暴露单入口 pcb_answer；加 --toolset agent 开放全部 8 个只读工具
+   pcb-mcp --catalog data/my_catalog --toolset agent
+   ```
+   也可在工作台侧边栏点击 **「🔌 MCP / 数字员工接入」** 一键复制即用 JSON。
+2. **HTTP / 数字员工平台**（Dify / MaxKB / FastGPT / Open WebUI / 飞书 / 钉钉）：
+   启动 `web` 服务后，同时暴露 `POST /mcp`（MCP Streamable HTTP）、`POST /api/answer` 与 `POST /api/answer/stream`（SSE）。非本机地址监听强制要求 `--api-token` Bearer 鉴权。详见 [MCP 与工作台指南](docs/UNIFIED_PCB_ASSISTANT.md)。
 
-默认只读本地资料，外部兼容 API 与公开搜索均需显式开启并通过本地脱敏与残留检查。
+---
 
-## 设计要点
+## 工程边界与安全红线
 
-- **统一契约与工具箱**：默认单入口 `pcb_answer` 自动分流检索、诊断与追问；高级 Agent 宿主可显式启用 8 个只读工具集。
-- **只读与不可信隔离**：普通查询强制使用 SQLite 只读连接；来源正文视为不可信数据，不能改配置或触发指令。
-- **本地优先与脱敏出境**：默认零外部请求；显式开启外部 API 时，所有出境摘录经本地 NER + 敏感词二次脱敏且零残留，返回结果强制校验 `EXC_` 引用白名单与数字依据，任一失败自动回退本地确定性回答。
-- **可评测**：150 条合成评测骨架配合引用完整性、敏感外发、提示注入三类门禁；CI 在 Windows／Linux × Python 3.11／3.12 上运行。
+- **只读隔离**：查询与 Agent 运行全程使用 SQLite 只读连接；邮件、附件和 OCR 正文严格视为不可信数据，不能改配置或触发工具越权。
+- **非工艺放行依据**：历史邮件讨论、OCR 数值与候选原因均未经过独立实验复核，**不可直接作为量产工艺参数或放行依据**。
+- **诚实评测**：仓库内置 150 条合成评测骨架与 748 项回归测试（覆盖引用完整性、敏感外发、提示注入与工作台全链路），CI 在 `Windows / Linux × Python 3.11 / 3.12 / 3.13` 六矩阵运行；因尚未建立专家标注 gold，系统不对外宣称准确率或发布就绪结论。
 
-## 边界
+---
 
-回答用于资料查询与排查辅助。来源讨论、OCR 数字和候选原因需要进一步核对，**不能作为已批准的生产参数**。
-
-本地评测尚未建立专家 gold，因此不对外声明准确率或发布就绪结论（可通过 `python -m pcb_assistant.evaluation.quality` 与 `pcb_assistant.evaluation.release` 在本机核查）。遇到资料缺失、单位不明或版本不一致时，系统会列证据缺口而不是给结论。
-
-## 目录结构
+## 目录结构与文档导航
 
 ```text
-pcb_assistant/   catalog（构建、检索、证据、对话）、ingestion、privacy、interfaces（MCP、脱敏网关、受控 Agent、Web 工作台）、evaluation、training
-agent/           压合诊断：病例事实、正常观测排除、多跳附件追踪、候选原因评分与评测任务
+pcb_assistant/   核心包：catalog（构建/检索/证据/反馈）、ingestion（邮件/附件/OCR）、privacy（脱敏）、
+                 interfaces（MCP/脱敏网关/受控 Agent/Web 工作台 2.0）、config、evaluation、training
+agent/           压合诊断引擎：病例事实、正常观测反证阻尼、两跳附件追踪、候选原因评分与评测
 scripts/         数据处理、备份交付核验与人工复核工具
-contracts/       接口 schema、工具映射与合成评测骨架
-config/          运行配置；可选训练配置在 config/training/
-cases/           合成诊断与试用输入样例
-docs/            使用与设计文档
-tests/           合成测试与 PDF 夹具
+contracts/       Phase 6 接口 JSON Schema、工具映射与合成评测骨架
+config/          默认隐私/附件/知识策略配置与可选训练配置
+docs/            架构、数据管线、诊断与运维文档
+tests/           748 项合成回归测试与 PDF 夹具
 ```
 
-根目录仅保留 `knowledge_catalog.py`、`phase6_mcp.py` 两个薄 Python 入口及 Windows 一键工作台脚本 `start_workbench.bat`。更多分层说明见[架构](docs/ARCHITECTURE.md)。
+根目录保留极简入口：[PCB压合工作台.vbs](PCB压合工作台.vbs)、[start_workbench.bat](start_workbench.bat)、[knowledge_catalog.py](knowledge_catalog.py)、[phase6_mcp.py](phase6_mcp.py)、[pyproject.toml](pyproject.toml) 与 [.env.example](.env.example)。
 
-## 文档
-
-| 需要做什么 | 看这里 |
+| 需要做什么 | 文档入口 |
 | --- | --- |
-| 准备邮件、附件或 OCR 资料 | [资料处理](docs/DATA_PIPELINE.md) |
-| MCP、受控出境 Agent 与本机 Web 工作台 | [MCP 与工作台指南](docs/UNIFIED_PCB_ASSISTANT.md) |
-| 诊断流程、矛盾排除、公开知识包与可选搜索 | [诊断指南](docs/DIAGNOSIS.md) |
-| 备份、恢复与切换数据库 | [数据库维护](docs/DATABASE_OPERATIONS.md) |
-| 安装依赖、运行测试、提交修改 | [依赖说明](requirements/README.md) · [开发](docs/DEVELOPMENT.md) · [测试](tests/README.md) |
-| 接口契约与工具映射 | [contracts/phase6](contracts/phase6/README.md) |
-| 可选本地模型训练 | [训练](docs/TRAINING.md) |
-| 记录使用问题与反馈 | [反馈](docs/PILOT.md) |
-| 报告安全问题 | [安全策略](SECURITY.md) |
-| 参与贡献 | [贡献指南](CONTRIBUTING.md) |
-
-## 许可与安全
-
-以 [Apache-2.0](LICENSE) 发布，版权声明见 [NOTICE](NOTICE)，第三方组件与许可证见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。仓库只包含源码，不含邮件、附件、数据库或模型。
-
-安全问题请按 [安全策略](SECURITY.md) 私下报告，不要开公开 issue。
+| 从邮件、附件、PDF/OCR 构建本地知识库 | [资料处理指南](docs/DATA_PIPELINE.md) |
+| 了解系统分层、数据流与安全隔离 | [架构设计](docs/ARCHITECTURE.md) |
+| 配置 MCP、脱敏出境 Agent 与 Web 工作台 | [MCP 与工作台指南](docs/UNIFIED_PCB_ASSISTANT.md) |
+| 了解缺陷诊断规则、反证排除与公开知识包 | [诊断指南](docs/DIAGNOSIS.md) |
+| 数据库备份、恢复与版本切换 | [数据库运维](docs/DATABASE_OPERATIONS.md) |
+| 安装依赖、运行测试与参与开发 | [依赖说明](requirements/README.md) · [开发指南](docs/DEVELOPMENT.md) · [测试说明](tests/README.md) |
+| 查看契约定义、可选训练与反馈机制 | [contracts/phase6](contracts/phase6/README.md) · [本地训练](docs/TRAINING.md) · [试用反馈](docs/PILOT.md) |
+| 开源许可、贡献规范与安全漏洞报告 | [LICENSE](LICENSE) · [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) |
