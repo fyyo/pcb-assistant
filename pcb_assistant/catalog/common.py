@@ -7,9 +7,11 @@ import gzip
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import re
 import sqlite3
+import threading
 
 
 from pcb_assistant.paths import ROOT
@@ -432,11 +434,53 @@ def write_json(path: Path, value) -> None:
         stream.write("\n")
 
 
-def connect_readonly(directory: Path) -> sqlite3.Connection:
-    path = Path(directory).resolve() / "catalog.sqlite3"
+DEFAULT_SQLITE_CACHE_KB = 64_000
+DEFAULT_SQLITE_MMAP_BYTES = 268_435_456  # 256 MiB
+_POOL_LOCK = threading.Lock()
+_POOL_DEPTH = 0
+_POOL_LOCAL = threading.local()
+_POOLED_CONNS: set[sqlite3.Connection] = set()
+
+
+class _PooledReadOnlyConnection:
+    """Thin proxy around a pooled read-only sqlite3.Connection whose close() is a no-op."""
+
+    __slots__ = ("_conn",)
+
+    def __init__(self, conn: sqlite3.Connection):
+        self._conn = conn
+
+    def close(self) -> None:
+        return None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+    def __getattr__(self, name: str):
+        return getattr(self._conn, name)
+
+
+def _apply_readonly_pragmas(connection: sqlite3.Connection) -> None:
+    connection.execute("PRAGMA query_only=ON")
+    try:
+        connection.execute("PRAGMA temp_store=MEMORY")
+        cache_kb = int(os.environ.get("PCB_SQLITE_CACHE_KB", str(DEFAULT_SQLITE_CACHE_KB)))
+        if cache_kb > 0:
+            connection.execute(f"PRAGMA cache_size={-cache_kb}")
+        mmap_bytes = int(os.environ.get("PCB_SQLITE_MMAP_BYTES", str(DEFAULT_SQLITE_MMAP_BYTES)))
+        if mmap_bytes >= 0:
+            connection.execute(f"PRAGMA mmap_size={mmap_bytes}")
+    except (sqlite3.Error, ValueError):
+        pass
+
+
+def _open_readonly_raw(path: Path) -> sqlite3.Connection:
     connection = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
     connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA query_only=ON")
+    _apply_readonly_pragmas(connection)
     try:
         row = connection.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()
         if not row or json.loads(row[0]) != SCHEMA_VERSION:
@@ -445,6 +489,79 @@ def connect_readonly(directory: Path) -> sqlite3.Connection:
         connection.close()
         raise
     return connection
+
+
+def close_pooled_connections() -> None:
+    """Close all thread-local pooled read-only connections and release OS file handles."""
+    with _POOL_LOCK:
+        conns = list(_POOLED_CONNS)
+        _POOLED_CONNS.clear()
+    for conn in conns:
+        try:
+            conn.close()
+        except sqlite3.Error:
+            pass
+    cache = getattr(_POOL_LOCAL, "conns", None)
+    if isinstance(cache, dict):
+        cache.clear()
+
+
+@contextmanager
+def readonly_connection_pool():
+    """Enable thread-local read-only SQLite connection reuse for a server or batch scope."""
+    global _POOL_DEPTH
+    with _POOL_LOCK:
+        _POOL_DEPTH += 1
+    try:
+        yield
+    finally:
+        should_close = False
+        with _POOL_LOCK:
+            _POOL_DEPTH = max(0, _POOL_DEPTH - 1)
+            should_close = _POOL_DEPTH == 0
+        if should_close:
+            close_pooled_connections()
+
+
+def connect_readonly(directory: Path) -> sqlite3.Connection:
+    path = Path(directory).resolve() / "catalog.sqlite3"
+    if _POOL_DEPTH <= 0:
+        return _open_readonly_raw(path)
+
+    try:
+        st = path.stat()
+        sig = (str(path), st.st_mtime_ns, st.st_size)
+    except OSError:
+        return _open_readonly_raw(path)
+
+    cache: dict[str, tuple[tuple[str, int, int], sqlite3.Connection]] = getattr(_POOL_LOCAL, "conns", None)
+    if cache is None:
+        cache = {}
+        _POOL_LOCAL.conns = cache
+
+    key = str(path)
+    existing = cache.get(key)
+    if existing is not None:
+        old_sig, old_conn = existing
+        if old_sig == sig:
+            try:
+                old_conn.execute("SELECT 1")
+                return _PooledReadOnlyConnection(old_conn)  # type: ignore[return-value]
+            except sqlite3.Error:
+                pass
+        cache.pop(key, None)
+        with _POOL_LOCK:
+            _POOLED_CONNS.discard(old_conn)
+        try:
+            old_conn.close()
+        except sqlite3.Error:
+            pass
+
+    conn = _open_readonly_raw(path)
+    cache[key] = (sig, conn)
+    with _POOL_LOCK:
+        _POOLED_CONNS.add(conn)
+    return _PooledReadOnlyConnection(conn)  # type: ignore[return-value]
 
 
 SCHEMA = """

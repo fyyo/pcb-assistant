@@ -27,7 +27,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from urllib.request import urlopen
 import webbrowser
 
-from pcb_assistant.catalog.common import CatalogError, DEFAULT_CATALOG
+from pcb_assistant.catalog.common import CatalogError, DEFAULT_CATALOG, readonly_connection_pool
 import pcb_assistant.catalog.feedback as pilot_feedback
 import pcb_assistant.config as runtime_config
 import pcb_assistant.interfaces.mcp as phase6_mcp
@@ -1113,7 +1113,8 @@ def main(argv=None) -> int:
     if should_open:
         threading.Timer(0.4, lambda: open_workbench_window(url, desktop_mode=args.desktop)).start()
     try:
-        server.serve_forever()
+        with readonly_connection_pool():
+            server.serve_forever()
     except KeyboardInterrupt:
         print("\n服务已停止。")
     finally:

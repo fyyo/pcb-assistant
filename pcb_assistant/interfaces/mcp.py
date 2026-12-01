@@ -16,7 +16,7 @@ import pcb_assistant.catalog.evidence as catalog_evidence
 import pcb_assistant.catalog.insights as catalog_insights
 import pcb_assistant.catalog.cli as knowledge_catalog
 import pcb_assistant.privacy.mail as mail_privacy
-from pcb_assistant.catalog.common import CatalogError, connect_readonly
+from pcb_assistant.catalog.common import CatalogError, connect_readonly, readonly_connection_pool
 import pcb_assistant.interfaces.managed as phase6_managed
 import pcb_assistant.router as pcb_assistant
 from agent.models import fingerprint_result as fingerprint_diagnosis
@@ -1193,7 +1193,8 @@ def _run(args):
         report = _self_test()
         print(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True))
         return 0 if report['status'] == 'ok' else 1
-    serve()
+    with readonly_connection_pool():
+        serve()
     return 0
 
 
