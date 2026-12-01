@@ -19,7 +19,7 @@ python -X utf8 -B -m pcb_assistant.interfaces.mapping
 
 ## 自动检查
 
-[CI 配置](../.github/workflows/ci.yml) 在推送、PR 或手动触发时运行，覆盖 Windows／Linux 与 Python 3.11／3.12／3.13；检查包括依赖一致性、契约、评测案例、工具映射和全量合成测试，不读取私有数据。
+[CI 配置](../.github/workflows/ci.yml) 在推送、PR 或手动触发时运行：全量含 OCR 回归覆盖 Windows／Linux × Python 3.11／3.12，同时在 Windows／Linux × Python 3.13 运行核心包、工作台、Agent 与 MCP 校验；不读取私有数据。
 
 一个变更解决一个具体问题；从功能分支提交 PR，确认四个 CI 矩阵通过后再合并。只提交源码、合成测试、默认策略与使用文档。原始邮件、附件、数据库、身份键、模型、本机配置和私有验收报告仅保存在本机。提交前检查暂存文件与 `git diff --cached --stat`；`.gitignore` 不会取消已经跟踪的文件。
 

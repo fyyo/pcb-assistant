@@ -27,7 +27,7 @@ attachments = [
     "python-pptx>=1.0,<1.1",
     "pypdf>=6.6,<8",
     "pypdfium2>=4,<6",
-    "rapidocr-onnxruntime>=1.4.4,<2",
+    "rapidocr-onnxruntime>=1.4.4,<2; python_version < '3.13'",
 ]
 
 [project.scripts]

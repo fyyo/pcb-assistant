@@ -17,4 +17,4 @@ python -m pip install -r requirements/requirements-test.txt
 python -m pip check
 ```
 
-完整附件与测试环境支持 Python 3.11 / 3.12 / 3.13（`rapidocr-onnxruntime>=1.4.4` 已支持 3.13）。邮件处理还需 libpff 和相应 spaCy 语言模型；托管问答的隐私清洗同样需要本机隐私模型。核心检索与本机 Web 工作台不依赖训练权重、GPU OCR 或邮件来源。
+核心检索、Web 工作台与 MCP 支持 Python 3.11 / 3.12 / 3.13；完整 CPU OCR（`rapidocr-onnxruntime` 1.4.x）在 PyPI 上要求 Python < 3.13。邮件处理还需 libpff 和相应 spaCy 语言模型；托管问答的隐私清洗同样需要本机隐私模型。核心检索与本机 Web 工作台不依赖训练权重、GPU OCR 或邮件来源。

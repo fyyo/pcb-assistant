@@ -21,7 +21,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        python: ['3.11', '3.12', '3.13']
+        # rapidocr-onnxruntime 1.4.x declares Requires-Python < 3.13 on PyPI.
+        python: ['3.11', '3.12']
     env:
       PYTHONUTF8: '1'
       PYTHONDONTWRITEBYTECODE: '1'
@@ -57,3 +58,47 @@ jobs:
         run: python -X utf8 -B -m pcb_assistant.interfaces.mapping
       - name: Run synthetic regression suite
         run: python -X utf8 -B -m unittest discover -v
+
+  core-py313:
+    name: Core & Workbench (Python 3.13 on ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: |
+            requirements/requirements-core.txt
+            pyproject.toml
+      - name: Install core package
+        run: python -m pip install -e ".[core]"
+      - name: Check dependency consistency
+        run: python -m pip check
+      - name: Validate contracts, evaluation cases, and tool mapping
+        run: |
+          python -X utf8 -B -m pcb_assistant.interfaces.contract --validate
+          python -X utf8 -B -m pcb_assistant.evaluation.cases --validate
+          python -X utf8 -B -m pcb_assistant.interfaces.mapping
+      - name: Run core, workbench, agent, and MCP tests
+        run: >-
+          python -X utf8 -B -m unittest -v
+          tests.test_config_and_doctor
+          tests.test_web_workbench
+          tests.test_workbench
+          tests.test_agent_runtime
+          tests.test_phase6_contract
+          tests.test_phase6_mcp
+          tests.test_phase6_managed
+          tests.test_mcp_catalog_selection
+          tests.test_cli_entrypoints
