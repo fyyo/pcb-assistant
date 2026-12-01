@@ -776,6 +776,12 @@ def main() -> int:
                             help="Open the workbench in the default browser")
     web_parser.add_argument("--desktop", action="store_true",
                             help="Open the workbench in a standalone desktop app window")
+    web_parser.add_argument("--auto-exit-on-close", action="store_true",
+                            help="Auto-exit backend cleanly after desktop window closes")
+    web_parser.add_argument("--keep-alive", action="store_true",
+                            help="Keep backend alive in background after closing window")
+    web_parser.add_argument("--restart", action="store_true",
+                            help="Gracefully stop an existing workbench on the same port and restart")
     web_parser.add_argument("--create-shortcut", action="store_true",
                             help="Create a windowless desktop shortcut on Windows")
     web_parser.add_argument("--reuse-running", action="store_true",
@@ -977,6 +983,12 @@ def main() -> int:
                 web_argv.append("--open")
             if args.desktop:
                 web_argv.append("--desktop")
+            if args.auto_exit_on_close:
+                web_argv.append("--auto-exit-on-close")
+            if args.keep_alive:
+                web_argv.append("--keep-alive")
+            if args.restart:
+                web_argv.append("--restart")
             if args.create_shortcut:
                 web_argv.append("--create-shortcut")
             if args.reuse_running:

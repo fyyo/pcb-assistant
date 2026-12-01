@@ -313,6 +313,10 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
         <button class="btn sm" style="flex:1;" id="openMcpInfoBtn">🔌 MCP</button>
         <button class="btn sm" style="flex:1;" id="createShortcutBtn" title="在桌面生成无黑框快捷方式">🖥 图标</button>
       </div>
+      <label style="display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted);cursor:pointer;padding:2px 2px;" title="勾选后关闭窗口仍保持本机 HTTP / MCP 端点在线">
+        <input type="checkbox" id="keepAliveChk" />
+        <span>关窗后后台常驻 (MCP)</span>
+      </label>
       <button class="btn sm danger" id="shutdownBtn" title="停止本机后台工作台服务">⏻ 退出工作台服务</button>
     </div>
   </aside>
@@ -646,6 +650,8 @@ async function loadHealthAndProfile() {
     state.health = await api('/api/health');
     document.getElementById('catalogInfo').textContent =
       `版本 ${state.health.catalog_version || 'unknown'} · 工具箱=${state.health.toolset}`;
+    const ka = document.getElementById('keepAliveChk');
+    if (ka) ka.checked = !!state.health.keep_alive;
     state.profile = await api('/api/profile');
     updateProfileBadge();
     state.feedbackStats = await api('/api/feedback').catch(() => null);
@@ -1808,7 +1814,34 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
+// Heartbeat & keep-alive lifecycle for desktop auto-exit mode
+function sendHeartbeat() {
+  fetch('/api/heartbeat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  }).catch(() => {});
+}
+document.getElementById('keepAliveChk').onchange = async (e) => {
+  try {
+    const res = await api('/api/keep-alive', {
+      method: 'POST',
+      body: JSON.stringify({ keep_alive: e.target.checked }),
+    });
+    showToast(res.keep_alive ? '已开启关窗后后台常驻（MCP 持续在线）' : '已切换为关窗后自动退出后台服务', 'ok');
+  } catch (err) {
+    showToast('切换失败：' + err.message, 'error');
+  }
+};
+window.addEventListener('pagehide', () => {
+  if (navigator.sendBeacon) {
+    navigator.sendBeacon('/api/client-leave', new Blob(['{}'], { type: 'application/json' }));
+  }
+});
+
 (async () => {
+  sendHeartbeat();
+  setInterval(sendHeartbeat, 5000);
   await loadHealthAndProfile();
   await loadCases();
   syncTopbarActions();

@@ -82,6 +82,58 @@ def _probe_existing_workbench(host: str, port: int) -> bool:
         return False
 
 
+def _stop_existing_workbench(host: str, port: int, *, api_token: str | None = None) -> bool:
+    """Request graceful shutdown of an existing workbench on host:port."""
+    from urllib.request import Request
+
+    check_host = "127.0.0.1" if host in ("0.0.0.0", "::", "") else host
+    headers = {"Content-Type": "application/json"}
+    if api_token:
+        headers["Authorization"] = f"Bearer {api_token}"
+    req = Request(
+        f"http://{check_host}:{port}/api/shutdown",
+        data=b"{}",
+        headers=headers,
+        method="POST",
+    )
+    try:
+        with urlopen(req, timeout=1.5) as resp:
+            if resp.status != 200:
+                return False
+    except (OSError, URLError, ValueError):
+        return False
+    deadline = time.monotonic() + 3.0
+    while time.monotonic() < deadline:
+        if not _probe_existing_workbench(host, port):
+            return True
+        time.sleep(0.15)
+    return True
+
+
+def _show_startup_error(message: str) -> None:
+    """Log startup failure to .private/workbench_startup.log and show native dialog on pythonw."""
+    log_path = ROOT / ".private" / "workbench_startup.log"
+    try:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        with log_path.open("a", encoding="utf-8") as fh:
+            fh.write(f"[{stamp}] {message}\n")
+    except OSError:
+        pass
+    if os.name == "nt" and Path(sys.executable).name.lower() == "pythonw.exe":
+        try:
+            import ctypes
+
+            ctypes.windll.user32.MessageBoxW(
+                0,
+                f"PCB 压合排查工作台启动失败：\n\n{message}\n\n详情已写入：{log_path}",
+                "PCB 压合排查工作台",
+                0x10,
+            )
+        except Exception:
+            pass
+
+
 def _find_chromium_app_browser() -> str | None:
     """Find Microsoft Edge or Google Chrome on Windows/Linux for chromeless --app mode."""
     if os.name == "nt":
@@ -127,12 +179,13 @@ def open_workbench_window(url: str, *, desktop_mode: bool = False) -> str:
 
 
 def create_desktop_shortcut(target_dir: Path | None = None) -> dict:
-    """Create a zero-console Windows .lnk shortcut pointing to PCB压合工作台.vbs."""
+    """Create a zero-console Windows .lnk shortcut preferring PCB压合工作台.exe over .vbs."""
     if os.name != "nt":
         raise CatalogError("desktop_shortcut_windows_only")
+    exe_path = (ROOT / "PCB压合工作台.exe").resolve()
     vbs_path = (ROOT / "PCB压合工作台.vbs").resolve()
-    if not vbs_path.is_file():
-        raise CatalogError("launcher_vbs_missing")
+    if not exe_path.is_file() and not vbs_path.is_file():
+        raise CatalogError("launcher_missing")
 
     if target_dir is not None:
         desktop = Path(target_dir).expanduser().resolve()
@@ -142,11 +195,15 @@ def create_desktop_shortcut(target_dir: Path | None = None) -> dict:
         raise CatalogError("desktop_directory_not_found")
 
     shortcut_path = desktop / "PCB 压合排查工作台.lnk"
+    use_exe = exe_path.is_file()
     ps_script = (
         "$ws = New-Object -ComObject WScript.Shell; "
         "$sc = $ws.CreateShortcut($env:PCB_LNK_PATH); "
-        "$sc.TargetPath = 'wscript.exe'; "
-        "$sc.Arguments = '\"' + $env:PCB_VBS_PATH + '\"'; "
+        "if ($env:PCB_USE_EXE -eq '1') { "
+        "  $sc.TargetPath = $env:PCB_EXE_PATH; $sc.Arguments = ''; "
+        "} else { "
+        "  $sc.TargetPath = 'wscript.exe'; $sc.Arguments = '\"' + $env:PCB_VBS_PATH + '\"'; "
+        "} "
         "$sc.WorkingDirectory = $env:PCB_ROOT_DIR; "
         "$sc.Description = 'PCB 压合知识库与受控排查工作台'; "
         "$edge = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'; "
@@ -155,6 +212,8 @@ def create_desktop_shortcut(target_dir: Path | None = None) -> dict:
     )
     env = dict(os.environ)
     env["PCB_LNK_PATH"] = str(shortcut_path)
+    env["PCB_USE_EXE"] = "1" if use_exe else "0"
+    env["PCB_EXE_PATH"] = str(exe_path)
     env["PCB_VBS_PATH"] = str(vbs_path)
     env["PCB_ROOT_DIR"] = str(ROOT)
     completed = subprocess.run(
@@ -166,7 +225,7 @@ def create_desktop_shortcut(target_dir: Path | None = None) -> dict:
     )
     if completed.returncode != 0 or not shortcut_path.is_file():
         raise CatalogError("shortcut_creation_failed")
-    return {"status": "created", "shortcut_path": str(shortcut_path)}
+    return {"status": "created", "shortcut_path": str(shortcut_path), "target": "exe" if use_exe else "vbs"}
 
 
 def _render_case_markdown_text(case_data: dict) -> str:
@@ -362,6 +421,8 @@ class WorkbenchServerState:
         feedback_root: Path = pilot_feedback.DEFAULT_FEEDBACK_ROOT,
         toolset: str = "agent",
         api_token: str | None = None,
+        auto_exit_on_close: bool = False,
+        idle_grace_seconds: float = 15.0,
     ):
         self.catalog_directory = Path(catalog_directory).expanduser().resolve()
         self.cases_dir = Path(cases_dir).expanduser().resolve()
@@ -372,6 +433,12 @@ class WorkbenchServerState:
         self.workspace = workbench.CaseWorkspace(
             self.cases_dir, catalog_directory=self.catalog_directory)
         self.env_lock = threading.Lock()
+        self.auto_exit_on_close = bool(auto_exit_on_close)
+        self.keep_alive = not self.auto_exit_on_close
+        self.idle_grace_seconds = max(3.0, float(idle_grace_seconds))
+        self.client_seen = False
+        self.last_heartbeat = time.monotonic()
+        self.client_left_at: float | None = None
 
 
 def create_server(
@@ -384,6 +451,8 @@ def create_server(
     feedback_root: Path = pilot_feedback.DEFAULT_FEEDBACK_ROOT,
     toolset: str = "agent",
     api_token: str | None = None,
+    auto_exit_on_close: bool = False,
+    idle_grace_seconds: float = 15.0,
 ) -> ThreadingHTTPServer:
     clean_host = (host or DEFAULT_HOST).strip()
     token = (api_token if api_token is not None else os.environ.get("PCB_WEB_API_TOKEN", "")).strip() or None
@@ -397,6 +466,8 @@ def create_server(
         feedback_root=feedback_root,
         toolset=toolset,
         api_token=token,
+        auto_exit_on_close=auto_exit_on_close,
+        idle_grace_seconds=idle_grace_seconds,
     )
 
     class Handler(BaseHTTPRequestHandler):
@@ -487,9 +558,12 @@ def create_server(
                     profile = _safe_profile_view(state.profile_path)
                     self._send_json(HTTPStatus.OK, {
                         "status": "ok",
+                        "pid": os.getpid(),
                         "catalog_version": phase6_mcp.catalog_version(state.catalog_directory),
                         "toolset": state.toolset,
                         "active_profile": profile.get("active_profile", "default"),
+                        "keep_alive": state.keep_alive,
+                        "auto_exit_on_close": state.auto_exit_on_close,
                         "profile_configured": bool(
                             profile["PCB_ALLOW_CLOUD_EGRESS"]
                             and (profile["has_api_key"] or profile["PCB_ALLOW_LOCALHOST_HTTP"])
@@ -677,6 +751,23 @@ def create_server(
                 if path == "/api/shutdown":
                     self._send_json(HTTPStatus.OK, {"status": "shutting_down"})
                     threading.Timer(0.15, self.server.shutdown).start()
+                    return
+                if path == "/api/heartbeat":
+                    state.client_seen = True
+                    state.last_heartbeat = time.monotonic()
+                    state.client_left_at = None
+                    self._send_json(HTTPStatus.OK, {"status": "ok", "keep_alive": state.keep_alive})
+                    return
+                if path == "/api/client-leave":
+                    state.client_seen = True
+                    state.client_left_at = time.monotonic()
+                    self._send_json(HTTPStatus.OK, {"status": "noted", "keep_alive": state.keep_alive})
+                    return
+                if path == "/api/keep-alive":
+                    state.keep_alive = bool(body.get("keep_alive", True))
+                    if state.keep_alive:
+                        state.client_left_at = None
+                    self._send_json(HTTPStatus.OK, {"status": "ok", "keep_alive": state.keep_alive})
                     return
                 if path == "/api/feedback":
                     turn_payload = body.get("turn")
@@ -885,6 +976,9 @@ def main(argv=None) -> int:
     parser.add_argument("--api-token", default=None, help="非本机地址监听时必须提供 Bearer Token")
     parser.add_argument("--open", action="store_true", dest="open_browser", help="启动后打开浏览器")
     parser.add_argument("--desktop", action="store_true", help="使用独立无地址栏桌面应用窗口打开")
+    parser.add_argument("--auto-exit-on-close", action="store_true", help="关闭全部工作台窗口后自动优雅退出后台服务")
+    parser.add_argument("--keep-alive", action="store_true", help="关闭窗口后保持后台常驻（供 MCP / Dify 持续调用）")
+    parser.add_argument("--restart", action="store_true", help="若同端口已有工作台运行则先安全停止再重启")
     parser.add_argument("--create-shortcut", action="store_true", help="在 Windows 桌面创建无黑框快捷方式后退出")
     parser.add_argument("--reuse-running", action="store_true", help="若同端口已有本工作台运行则直接打开并退出")
     parser.add_argument("--auto-port", action="store_true", help="若首选端口被其他程序占用则自动顺延空闲端口")
@@ -926,8 +1020,16 @@ def main(argv=None) -> int:
         except CatalogError:
             pass
 
+    if args.restart and preferred_port > 0 and _probe_existing_workbench(host, preferred_port):
+        _stop_existing_workbench(host, preferred_port, api_token=args.api_token)
+
     should_open = args.open_browser or args.desktop
-    if args.reuse_running and preferred_port > 0 and _probe_existing_workbench(host, preferred_port):
+    if (
+        args.reuse_running
+        and not args.restart
+        and preferred_port > 0
+        and _probe_existing_workbench(host, preferred_port)
+    ):
         open_host = "127.0.0.1" if host in ("0.0.0.0", "::", "") else host
         url = f"http://{open_host}:{preferred_port}/"
         print(f"检测到 PCB 压合排查工作台已在运行：{url}")
@@ -935,6 +1037,7 @@ def main(argv=None) -> int:
             open_workbench_window(url, desktop_mode=args.desktop)
         return 0
 
+    auto_exit = bool(args.auto_exit_on_close and not args.keep_alive)
     try:
         phase6_mcp._check_catalog(catalog_dir)
         candidates = (
@@ -954,6 +1057,7 @@ def main(argv=None) -> int:
                     profile_path=args.agent_config,
                     toolset=args.toolset,
                     api_token=args.api_token,
+                    auto_exit_on_close=auto_exit,
                 )
                 break
             except OSError as exc:
@@ -961,25 +1065,67 @@ def main(argv=None) -> int:
         if server is None:
             raise last_exc or RuntimeError("port_bind_failed")
     except Exception as exc:
-        print(f"启动失败：{exc}", file=sys.stderr)
+        msg = f"启动失败：{exc}"
+        print(msg, file=sys.stderr)
+        _show_startup_error(msg)
         return 2
 
     actual_host, actual_port = server.server_address[:2]
     open_host = "127.0.0.1" if actual_host in ("0.0.0.0", "::", "") else actual_host
     url = f"http://{open_host}:{actual_port}/"
-    if sys.stdout is not None:
-        print(f"PCB 压合排查工作台已启动：{url}")
-        print(f"MCP Streamable HTTP 端点：{url}mcp (toolset={args.toolset})")
-        print("按 Ctrl+C 或在界面右上角点击「退出工作台」停止服务。")
+    runtime_file = ROOT / ".private" / "workbench_runtime.json"
+    try:
+        runtime_file.parent.mkdir(parents=True, exist_ok=True)
+        runtime_file.write_text(
+            json.dumps({
+                "pid": os.getpid(),
+                "url": url,
+                "toolset": args.toolset,
+                "auto_exit_on_close": auto_exit,
+                "started_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            }, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+    except OSError:
+        pass
+
+    stop_watchdog = threading.Event()
+    if auto_exit:
+        st = server.workbench_state  # type: ignore[attr-defined]
+
+        def _idle_watchdog():
+            while not stop_watchdog.wait(2.0):
+                if st.keep_alive or not st.client_seen:
+                    continue
+                now = time.monotonic()
+                if (
+                    (st.client_left_at is not None and now - st.client_left_at >= 10.0)
+                    or (now - st.last_heartbeat >= st.idle_grace_seconds)
+                ):
+                    server.shutdown()
+                    return
+
+        threading.Thread(target=_idle_watchdog, daemon=True).start()
+
+    print(f"PCB 压合排查工作台已启动：{url}")
+    print(f"MCP Streamable HTTP 端点：{url}mcp (toolset={args.toolset})")
+    print("按 Ctrl+C 或关闭工作台窗口即可停止服务。")
     if should_open:
-        threading.Timer(0.5, lambda: open_workbench_window(url, desktop_mode=args.desktop)).start()
+        threading.Timer(0.4, lambda: open_workbench_window(url, desktop_mode=args.desktop)).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        if sys.stdout is not None:
-            print("\n服务已停止。")
+        print("\n服务已停止。")
     finally:
+        stop_watchdog.set()
         server.server_close()
+        try:
+            if runtime_file.is_file():
+                info = json.loads(runtime_file.read_text(encoding="utf-8"))
+                if info.get("pid") == os.getpid():
+                    runtime_file.unlink()
+        except (OSError, ValueError):
+            pass
     return 0
 
 

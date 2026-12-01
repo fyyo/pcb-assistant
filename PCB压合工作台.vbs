@@ -22,5 +22,5 @@ If pyw = "" Or Not fso.FileExists(pyw) Then
     WScript.Quit 1
 End If
 
-cmd = """" & pyw & """ -X utf8 -B """ & rootDir & "\knowledge_catalog.py"" web --desktop --reuse-running --auto-port"
+cmd = """" & pyw & """ -X utf8 -B """ & rootDir & "\knowledge_catalog.py"" web --desktop --reuse-running --auto-port --auto-exit-on-close"
 sh.Run cmd, 0, False

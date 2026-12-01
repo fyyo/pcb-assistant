@@ -325,6 +325,17 @@ class WebWorkbenchTests(SyntheticCatalogTestCase):
                 with urlopen(del_case, timeout=10) as resp:
                     self.assertEqual(resp.status, 200)
                     self.assertEqual(json.loads(resp.read().decode("utf-8"))["status"], "deleted")
+
+                # 6. Heartbeat, keep-alive toggle, and client-leave lifecycle endpoints
+                status, hb = _http_json(base + "/api/heartbeat", method="POST", body={})
+                self.assertEqual(status, 200)
+                self.assertEqual(hb["status"], "ok")
+                status, ka = _http_json(base + "/api/keep-alive", method="POST", body={"keep_alive": False})
+                self.assertEqual(status, 200)
+                self.assertFalse(ka["keep_alive"])
+                status, lv = _http_json(base + "/api/client-leave", method="POST", body={})
+                self.assertEqual(status, 200)
+                self.assertEqual(lv["status"], "noted")
             finally:
                 server.shutdown()
                 server.server_close()
