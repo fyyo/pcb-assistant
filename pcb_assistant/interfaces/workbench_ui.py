@@ -447,13 +447,37 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
   <button type="button" data-mpane="cases"><span>📁</span><span>病例</span></button>
 </nav>
 
-<!-- Mobile Pairing Modal -->
+<!-- Mobile Pairing & Config Modal -->
 <div class="modal-mask" id="mobileModal">
   <div class="modal">
-    <h3>📱 车间手机 / 平板 PWA 接入</h3>
-    <div id="mobileInfoBody" class="hint" style="margin-bottom:12px;">正在检测局域网地址…</div>
-    <div class="modal-foot">
-      <button class="btn primary" type="button" id="closeMobileBtn">关闭</button>
+    <h3>📱 车间手机 / 平板接入配置</h3>
+    <div id="mobileStatusBanner" class="hint" style="margin-bottom:10px;">正在检测局域网状态…</div>
+    <div id="mobileConfigForm">
+      <div class="field row" style="margin-bottom:10px;">
+        <input type="checkbox" id="mobLanEnabledChk" />
+        <label for="mobLanEnabledChk">开启车间局域网 / Tailscale 手机接入（绑定 0.0.0.0 + 口令保护 + 后台常驻）</label>
+      </div>
+      <div style="display:flex; gap:10px; flex-wrap:wrap;">
+        <div class="field" style="flex:0 0 140px;">
+          <label>监听端口</label>
+          <input type="number" id="mobPortInput" min="1024" max="65535" value="8765" />
+        </div>
+        <div class="field" style="flex:1; min-width:220px;">
+          <label>自定义访问口令（可选，≥8位；留空保持当前口令）</label>
+          <div style="display:flex; gap:6px;">
+            <input type="password" id="mobTokenInput" placeholder="留空自动生成或保持原口令" autocomplete="off" style="flex:1;" />
+            <button class="btn sm" type="button" id="mobRotateTokenBtn" title="立即生成新的随机访问口令">🔄 重置口令</button>
+          </div>
+        </div>
+      </div>
+      <div class="hint" id="mobConfigHint" style="margin-bottom:10px;">
+        配置保存在本机 <code>.private/mobile_config.json</code>，下次启动自动生效，无需命令行参数。
+      </div>
+    </div>
+    <div id="mobileInfoBody" style="margin-bottom:12px;"></div>
+    <div class="modal-foot" style="justify-content:space-between;">
+      <button class="btn" type="button" id="closeMobileBtn">关闭</button>
+      <button class="btn primary" type="button" id="saveMobileCfgBtn">保存并立即生效</button>
     </div>
   </div>
 </div>
@@ -1753,30 +1777,49 @@ document.getElementById('saveAuthTokenBtn').onclick = async () => {
   await loadCases();
   showToast('口令验证成功', 'ok');
 };
-document.getElementById('openMobileBtn').onclick = async () => {
-  document.getElementById('mobileModal').classList.add('open');
+async function loadMobileModal() {
+  const banner = document.getElementById('mobileStatusBanner');
   const box = document.getElementById('mobileInfoBody');
-  box.textContent = '正在检测本机局域网地址…';
+  const form = document.getElementById('mobileConfigForm');
+  const saveBtn = document.getElementById('saveMobileCfgBtn');
+  banner.textContent = '正在检测本机局域网状态…';
+  box.innerHTML = '';
   try {
     const info = await api('/api/mobile-info');
+    const saved = info.saved_config || {};
+    document.getElementById('mobLanEnabledChk').checked = !!info.lan_enabled;
+    document.getElementById('mobPortInput').value = info.port || saved.port || 8765;
+    document.getElementById('mobTokenInput').value = '';
+
+    const canEdit = !!info.is_loopback_client;
+    form.style.opacity = canEdit ? '1' : '0.6';
+    document.getElementById('mobLanEnabledChk').disabled = !canEdit;
+    document.getElementById('mobPortInput').disabled = !canEdit;
+    document.getElementById('mobTokenInput').disabled = !canEdit;
+    document.getElementById('mobRotateTokenBtn').disabled = !canEdit;
+    saveBtn.style.display = canEdit ? 'inline-flex' : 'none';
+    document.getElementById('mobConfigHint').innerHTML = canEdit
+      ? '配置保存在本机 <code>.private/mobile_config.json</code>，保存后自动热切换监听且下次启动自动生效。'
+      : '当前为手机/远端访问；为防误操作，局域网开关、端口与口令仅限在电脑本机界面修改。';
+
     if (!info.lan_enabled) {
-      box.innerHTML = `<div class="note-item" style="border-color:#f59e0b;background:var(--warn-bg);color:var(--warn);">
-        当前服务仅监听本机 <code>127.0.0.1</code>（最安全，但手机暂不可连）。<br/>
-        如需车间手机通过厂区 Wi-Fi / Tailscale 访问，请双击运行：<br/>
-        <code>${esc(info.enable_command)}</code>
-      </div>
-      <div class="hint" style="margin-top:8px;">开启后会自动生成安全访问口令并保持后台常驻；手机浏览器打开下方地址后点「添加到主屏幕」即可像原生 App 一样使用，并支持后置摄像头拍压机屏 OCR。</div>`;
+      banner.innerHTML = `<div class="note-item" style="border-color:#f59e0b;background:var(--warn-bg);color:var(--warn);">
+        🔒 当前仅监听本机 <code>127.0.0.1:${esc(info.port)}</code>（最安全，手机暂不可连）。勾选上方开关并点击「保存并立即生效」即可一键开启。
+      </div>`;
+      box.innerHTML = `<div class="hint">开启后将自动生成安全访问口令并保持后台常驻；手机浏览器打开配对链接后点「添加到主屏幕」即可像原生 App 一样使用，并支持后置摄像头拍压机屏 OCR。</div>`;
       return;
     }
+
+    banner.innerHTML = `<div class="note-item" style="background:var(--ok-bg);color:var(--ok);border-color:#bbf7d0;">
+      ✅ 局域网安全接入已开启（监听 <code>0.0.0.0:${esc(info.port)}</code> · 口令前缀：<code>${esc(info.token_hint || '已启用')}</code>）
+    </div>`;
     const urls = info.pairing_urls || info.lan_urls || [];
-    box.innerHTML = `<div class="note-item" style="background:var(--ok-bg);color:var(--ok);border-color:#bbf7d0;">
-      ✅ 局域网安全接入已开启（口令前缀：<code>${esc(info.token_hint || '已启用')}</code>）
-    </div>
-    <div style="margin:8px 0 4px 0;font-weight:600;color:var(--text);">在车间手机浏览器中打开以下免输口令配对链接（建议随后「添加到主屏幕」）：</div>
-    ${urls.map(u => `<div class="trace-box" style="display:flex;justify-content:space-between;align-items:center;gap:8px;word-break:break-all;">
-      <span>${esc(u)}</span>
-      <button type="button" class="btn sm copy-mob-url" data-url="${esc(u)}">复制</button>
-    </div>`).join('') || '<div class="hint">未检测到非回环 IPv4 地址，请确认电脑已连入厂区 Wi-Fi 或 Tailscale。</div>'}`;
+    box.innerHTML = `<div style="margin:6px 0 4px 0;font-weight:600;color:var(--text);">在车间手机浏览器中打开以下免输口令配对链接（建议随后「添加到主屏幕」）：</div>`
+      + (urls.map(u => `<div class="trace-box" style="display:flex;justify-content:space-between;align-items:center;gap:8px;word-break:break-all;margin-bottom:6px;">
+          <span>${esc(u)}</span>
+          <button type="button" class="btn sm copy-mob-url" data-url="${esc(u)}">复制</button>
+        </div>`).join('')
+        || '<div class="hint">未检测到非回环 IPv4 地址，请确认电脑已连入厂区 Wi-Fi 或 Tailscale。</div>');
     box.querySelectorAll('.copy-mob-url').forEach(b => {
       b.onclick = async () => {
         await navigator.clipboard.writeText(b.dataset.url);
@@ -1784,8 +1827,68 @@ document.getElementById('openMobileBtn').onclick = async () => {
       };
     });
   } catch (e) {
-    box.innerHTML = `<div style="color:var(--danger);">检测失败：${esc(e.message)}</div>`;
+    banner.innerHTML = `<div style="color:var(--danger);">检测失败：${esc(e.message)}</div>`;
   }
+}
+
+async function applyMobileConfig(rotateToken = false) {
+  const lanEnabled = document.getElementById('mobLanEnabledChk').checked;
+  const port = parseInt(document.getElementById('mobPortInput').value, 10) || 8765;
+  const customToken = document.getElementById('mobTokenInput').value.trim();
+  if (customToken && customToken.length < 8) {
+    showToast('自定义访问口令至少需要 8 位字符', 'error');
+    return;
+  }
+  const btn = document.getElementById('saveMobileCfgBtn');
+  const rotBtn = document.getElementById('mobRotateTokenBtn');
+  btn.disabled = true;
+  rotBtn.disabled = true;
+  btn.textContent = '应用中…';
+  try {
+    const payload = { lan_enabled: lanEnabled, port, rotate_token: !!rotateToken };
+    if (customToken) payload.api_token = customToken;
+    const res = await api('/api/mobile-config', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (res.lan_enabled && res.token) {
+      localStorage.setItem('pcb_wb_token', res.token);
+    } else if (!res.lan_enabled) {
+      localStorage.removeItem('pcb_wb_token');
+    }
+    if (res.restarting && res.port_changed && res.new_url) {
+      showToast(`端口已切换至 ${res.port}，正在跳转…`, 'ok');
+      setTimeout(() => {
+        const hash = (res.lan_enabled && res.token) ? ('#token=' + encodeURIComponent(res.token)) : '';
+        window.location.href = res.new_url + hash;
+      }, 650);
+      return;
+    }
+    if (res.restarting) {
+      showToast(res.lan_enabled ? '正在开启局域网手机接入…' : '正在切回纯本机安全模式…');
+      await new Promise(r => setTimeout(r, 550));
+    } else {
+      showToast(rotateToken ? '已重置车间访问口令并立即生效' : '手机接入配置已保存并生效', 'ok');
+    }
+    await loadHealthAndProfile();
+    await loadMobileModal();
+  } catch (e) {
+    showToast('保存失败：' + e.message, 'error');
+  } finally {
+    btn.disabled = false;
+    rotBtn.disabled = false;
+    btn.textContent = '保存并立即生效';
+  }
+}
+
+document.getElementById('openMobileBtn').onclick = () => {
+  document.getElementById('mobileModal').classList.add('open');
+  loadMobileModal();
+};
+document.getElementById('saveMobileCfgBtn').onclick = () => applyMobileConfig(false);
+document.getElementById('mobRotateTokenBtn').onclick = () => {
+  document.getElementById('mobLanEnabledChk').checked = true;
+  applyMobileConfig(true);
 };
 document.getElementById('closeMobileBtn').onclick = () => document.getElementById('mobileModal').classList.remove('open');
 document.getElementById('uploadFileBtn').onclick = () => document.getElementById('caseFileInput').click();

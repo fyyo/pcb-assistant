@@ -444,6 +444,76 @@ class WebWorkbenchTests(SyntheticCatalogTestCase):
                 server.shutdown()
                 server.server_close()
 
+    def test_mobile_config_ui_api_saves_validates_and_rotates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_file = Path(tmp) / "mobile_config.json"
+            tok_file = Path(tmp) / "lan_token.txt"
+            server = web_workbench.create_server(
+                host="127.0.0.1",
+                port=0,
+                catalog_directory=self.catalog,
+                cases_dir=Path(tmp) / "cases",
+                profile_path=Path(tmp) / "agent_profile.json",
+                feedback_root=Path(tmp) / "feedback",
+                mobile_config_path=cfg_file,
+                token_path=tok_file,
+                toolset="single",
+            )
+            port = server.server_address[1]
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            base = f"http://127.0.0.1:{port}"
+            try:
+                status, info = _http_json(base + "/api/mobile-info")
+                self.assertEqual(status, 200)
+                self.assertTrue(info["is_loopback_client"])
+                self.assertFalse(info["saved_config"]["lan_enabled"])
+
+                # Reject short custom token
+                with self.assertRaises(HTTPError) as caught:
+                    _http_json(
+                        base + "/api/mobile-config",
+                        method="POST",
+                        body={"lan_enabled": True, "port": 8877, "api_token": "short"},
+                    )
+                self.assertEqual(caught.exception.code, 400)
+
+                # Save valid LAN config + custom token
+                status, saved = _http_json(
+                    base + "/api/mobile-config",
+                    method="POST",
+                    body={"lan_enabled": True, "port": 8877, "api_token": "shopfloor-2026"},
+                )
+                self.assertEqual(status, 200)
+                self.assertTrue(saved["lan_enabled"])
+                self.assertEqual(saved["port"], 8877)
+                self.assertEqual(saved["token"], "shopfloor-2026")
+                self.assertTrue(cfg_file.is_file())
+                self.assertEqual(tok_file.read_text(encoding="utf-8").strip(), "shopfloor-2026")
+
+                # Rotate token produces a different token
+                status, rotated = _http_json(
+                    base + "/api/mobile-config",
+                    method="POST",
+                    body={"lan_enabled": True, "port": 8877, "rotate_token": True},
+                )
+                self.assertEqual(status, 200)
+                self.assertNotEqual(rotated["token"], "shopfloor-2026")
+                self.assertGreaterEqual(len(rotated["token"]), 8)
+
+                # Disable LAN mode persists cleanly
+                status, disabled = _http_json(
+                    base + "/api/mobile-config",
+                    method="POST",
+                    body={"lan_enabled": False, "port": 8765},
+                )
+                self.assertEqual(status, 200)
+                self.assertFalse(disabled["lan_enabled"])
+                self.assertEqual(web_workbench._load_mobile_config(cfg_file)["lan_enabled"], False)
+            finally:
+                server.shutdown()
+                server.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

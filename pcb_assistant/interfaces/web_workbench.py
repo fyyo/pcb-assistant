@@ -81,10 +81,30 @@ PWA_ICON_SVG = (
 )
 
 
-def _load_or_create_lan_token(token_path: Path | None = None) -> str:
+DEFAULT_MOBILE_CONFIG_PATH = ROOT / ".private" / "mobile_config.json"
+DEFAULT_LAN_TOKEN_PATH = ROOT / ".private" / "lan_access_token.txt"
+
+
+def _load_or_create_lan_token(
+    token_path: Path | None = None,
+    *,
+    force_rotate: bool = False,
+    custom_token: str | None = None,
+) -> str:
     """Return a persistent local LAN access token stored under .private/."""
-    target = Path(token_path) if token_path is not None else (ROOT / ".private" / "lan_access_token.txt")
-    if target.is_file():
+    target = Path(token_path) if token_path is not None else DEFAULT_LAN_TOKEN_PATH
+    if custom_token is not None:
+        clean = custom_token.strip()
+        if len(clean) < 8:
+            raise CatalogError("mobile_token_too_short")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(clean + "\n", encoding="utf-8")
+        try:
+            target.chmod(0o600)
+        except OSError:
+            pass
+        return clean
+    if not force_rotate and target.is_file():
         try:
             existing = target.read_text(encoding="utf-8").strip()
             if len(existing) >= 8:
@@ -99,6 +119,75 @@ def _load_or_create_lan_token(token_path: Path | None = None) -> str:
     except OSError:
         pass
     return token
+
+
+def _load_mobile_config(config_path: Path | None = None) -> dict:
+    """Load persisted mobile LAN configuration from .private/mobile_config.json."""
+    target = Path(config_path) if config_path is not None else DEFAULT_MOBILE_CONFIG_PATH
+    defaults = {"lan_enabled": False, "port": DEFAULT_PORT}
+    if not target.is_file():
+        return defaults
+    try:
+        raw = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return defaults
+    if not isinstance(raw, dict):
+        return defaults
+    lan_enabled = bool(raw.get("lan_enabled", False))
+    try:
+        port = int(raw.get("port", DEFAULT_PORT))
+        if not (1024 <= port <= 65535):
+            port = DEFAULT_PORT
+    except (TypeError, ValueError):
+        port = DEFAULT_PORT
+    return {"lan_enabled": lan_enabled, "port": port}
+
+
+def _save_mobile_config(
+    payload: dict,
+    *,
+    config_path: Path | None = None,
+    token_path: Path | None = None,
+) -> dict:
+    """Validate and persist mobile LAN settings + optional token update."""
+    current = _load_mobile_config(config_path)
+    lan_enabled = bool(payload.get("lan_enabled", current["lan_enabled"]))
+    raw_port = payload.get("port", current["port"])
+    try:
+        port = int(raw_port)
+    except (TypeError, ValueError) as exc:
+        raise CatalogError("invalid_mobile_port") from exc
+    if not (1024 <= port <= 65535):
+        raise CatalogError("invalid_mobile_port")
+
+    rotate = bool(payload.get("rotate_token", False))
+    raw_token = payload.get("api_token")
+    custom_token = str(raw_token).strip() if isinstance(raw_token, str) and raw_token.strip() else None
+
+    active_token: str | None = None
+    if lan_enabled or rotate or custom_token:
+        active_token = _load_or_create_lan_token(
+            token_path,
+            force_rotate=rotate,
+            custom_token=custom_token,
+        )
+
+    target = Path(config_path) if config_path is not None else DEFAULT_MOBILE_CONFIG_PATH
+    target.parent.mkdir(parents=True, exist_ok=True)
+    saved = {"lan_enabled": lan_enabled, "port": port}
+    target.write_text(json.dumps(saved, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    try:
+        target.chmod(0o600)
+    except OSError:
+        pass
+    return {
+        "lan_enabled": lan_enabled,
+        "port": port,
+        "token": active_token if lan_enabled else None,
+        "token_hint": (active_token[:4] + "…" + active_token[-2:])
+        if (active_token and len(active_token) >= 8)
+        else None,
+    }
 
 
 def _detect_local_ipv4_addresses() -> list[str]:
@@ -534,15 +623,20 @@ class WorkbenchServerState:
         cases_dir: Path = workbench.DEFAULT_CASES_DIR,
         profile_path: Path = workbench.DEFAULT_PROFILE_PATH,
         feedback_root: Path = pilot_feedback.DEFAULT_FEEDBACK_ROOT,
+        mobile_config_path: Path = DEFAULT_MOBILE_CONFIG_PATH,
+        token_path: Path = DEFAULT_LAN_TOKEN_PATH,
         toolset: str = "agent",
         api_token: str | None = None,
         auto_exit_on_close: bool = False,
         idle_grace_seconds: float = 15.0,
+        supports_rebind: bool = False,
     ):
         self.catalog_directory = Path(catalog_directory).expanduser().resolve()
         self.cases_dir = Path(cases_dir).expanduser().resolve()
         self.profile_path = Path(profile_path).expanduser().resolve()
         self.feedback_root = Path(feedback_root).expanduser().resolve()
+        self.mobile_config_path = Path(mobile_config_path).expanduser().resolve()
+        self.token_path = Path(token_path).expanduser().resolve()
         self.toolset = "agent" if toolset == "agent" else "single"
         self.api_token = (api_token or "").strip() or None
         self.workspace = workbench.CaseWorkspace(
@@ -554,6 +648,8 @@ class WorkbenchServerState:
         self.client_seen = False
         self.last_heartbeat = time.monotonic()
         self.client_left_at: float | None = None
+        self.supports_rebind = bool(supports_rebind)
+        self.rebind_request: dict | None = None
 
 
 def create_server(
@@ -564,10 +660,13 @@ def create_server(
     cases_dir: Path = workbench.DEFAULT_CASES_DIR,
     profile_path: Path = workbench.DEFAULT_PROFILE_PATH,
     feedback_root: Path = pilot_feedback.DEFAULT_FEEDBACK_ROOT,
+    mobile_config_path: Path = DEFAULT_MOBILE_CONFIG_PATH,
+    token_path: Path = DEFAULT_LAN_TOKEN_PATH,
     toolset: str = "agent",
     api_token: str | None = None,
     auto_exit_on_close: bool = False,
     idle_grace_seconds: float = 15.0,
+    supports_rebind: bool = False,
 ) -> ThreadingHTTPServer:
     clean_host = (host or DEFAULT_HOST).strip()
     token = (api_token if api_token is not None else os.environ.get("PCB_WEB_API_TOKEN", "")).strip() or None
@@ -579,10 +678,13 @@ def create_server(
         cases_dir=cases_dir,
         profile_path=profile_path,
         feedback_root=feedback_root,
+        mobile_config_path=mobile_config_path,
+        token_path=token_path,
         toolset=toolset,
         api_token=token,
         auto_exit_on_close=auto_exit_on_close,
         idle_grace_seconds=idle_grace_seconds,
+        supports_rebind=supports_rebind,
     )
 
     class Handler(BaseHTTPRequestHandler):
@@ -814,6 +916,8 @@ def create_server(
                         if (lan_enabled and state.api_token)
                         else lan_urls
                     )
+                    saved_cfg = _load_mobile_config(state.mobile_config_path)
+                    is_loopback_client = self.client_address[0] in LOOPBACK_HOSTS
                     self._send_json(HTTPStatus.OK, {
                         "lan_enabled": lan_enabled,
                         "bound_host": bound_host,
@@ -827,6 +931,9 @@ def create_server(
                         "pairing_urls": pairing_urls,
                         "tailscale_ips": [ip for ip in ips if ip.startswith("100.")],
                         "enable_command": "start_workbench.bat --lan" if os.name == "nt" else "./start_workbench.sh --lan",
+                        "saved_config": saved_cfg,
+                        "is_loopback_client": is_loopback_client,
+                        "supports_rebind": state.supports_rebind,
                     })
                     return
                 if path == "/api/cases":
@@ -944,6 +1051,55 @@ def create_server(
                     if state.keep_alive:
                         state.client_left_at = None
                     self._send_json(HTTPStatus.OK, {"status": "ok", "keep_alive": state.keep_alive})
+                    return
+                if path == "/api/mobile-config":
+                    if self.client_address[0] not in LOOPBACK_HOSTS:
+                        self._send_json(HTTPStatus.FORBIDDEN, {"error": "mobile_config_loopback_only"})
+                        return
+                    saved = _save_mobile_config(
+                        body,
+                        config_path=state.mobile_config_path,
+                        token_path=state.token_path,
+                    )
+                    bound_host, bound_port = self.server.server_address[:2]
+                    cur_lan = bound_host not in LOOPBACK_HOSTS
+                    new_lan = bool(saved["lan_enabled"])
+                    new_port = int(saved["port"])
+                    new_token = saved.get("token")
+                    needs_rebind = (new_lan != cur_lan) or (new_port != bound_port)
+
+                    if not needs_rebind and new_lan and new_token:
+                        state.api_token = new_token
+
+                    restarting = False
+                    if needs_rebind and state.supports_rebind:
+                        state.rebind_request = {
+                            "host": "0.0.0.0" if new_lan else DEFAULT_HOST,
+                            "port": new_port,
+                            "api_token": new_token if new_lan else None,
+                            "keep_alive": True if new_lan else state.keep_alive,
+                        }
+                        restarting = True
+                        threading.Timer(0.2, self.server.shutdown).start()
+
+                    ips = _detect_local_ipv4_addresses()
+                    lan_urls = [f"http://{ip}:{new_port}/" for ip in ips]
+                    pairing_urls = (
+                        [f"{u}#token={new_token}" for u in lan_urls]
+                        if (new_lan and new_token)
+                        else lan_urls
+                    )
+                    self._send_json(HTTPStatus.OK, {
+                        "status": "ok",
+                        "lan_enabled": new_lan,
+                        "port": new_port,
+                        "token": new_token if new_lan else None,
+                        "token_hint": saved.get("token_hint"),
+                        "restarting": restarting,
+                        "port_changed": new_port != bound_port,
+                        "new_url": f"http://127.0.0.1:{new_port}/",
+                        "pairing_urls": pairing_urls,
+                    })
                     return
                 if path == "/api/delta/import":
                     import pcb_assistant.catalog.delta as catalog_delta
@@ -1209,21 +1365,25 @@ def main(argv=None) -> int:
     if catalog_dir is None:
         env_cat = env.get("PCB_CATALOG", "").strip()
         catalog_dir = Path(env_cat) if env_cat else DEFAULT_CATALOG
+    mobile_cfg = _load_mobile_config()
     host = (args.host or env.get("PCB_WEB_HOST") or DEFAULT_HOST).strip()
     api_token = args.api_token
     keep_alive_flag = args.keep_alive
-    if args.lan:
+    effective_lan = bool(args.lan or (args.host is None and not env.get("PCB_WEB_HOST") and mobile_cfg.get("lan_enabled")))
+    if effective_lan:
         host = "0.0.0.0"
         keep_alive_flag = True
         if not (api_token or os.environ.get("PCB_WEB_API_TOKEN", "").strip()):
             api_token = _load_or_create_lan_token()
     if args.port is not None:
         preferred_port = int(args.port)
-    else:
+    elif env.get("PCB_WEB_PORT"):
         try:
             preferred_port = int(env.get("PCB_WEB_PORT") or DEFAULT_PORT)
         except ValueError:
             preferred_port = DEFAULT_PORT
+    else:
+        preferred_port = int(mobile_cfg.get("port") or DEFAULT_PORT)
 
     if args.profile:
         try:
@@ -1235,7 +1395,7 @@ def main(argv=None) -> int:
             pass
 
     if args.restart and preferred_port > 0 and _probe_existing_workbench(host, preferred_port):
-        _stop_existing_workbench(host, preferred_port, api_token=args.api_token)
+        _stop_existing_workbench(host, preferred_port, api_token=api_token)
 
     should_open = args.open_browser or args.desktop
     if (
@@ -1246,94 +1406,124 @@ def main(argv=None) -> int:
     ):
         open_host = "127.0.0.1" if host in ("0.0.0.0", "::", "") else host
         url = f"http://{open_host}:{preferred_port}/"
+        open_url = f"{url}#token={api_token}" if api_token else url
         print(f"检测到 PCB 压合排查工作台已在运行：{url}")
         if should_open:
-            open_workbench_window(url, desktop_mode=args.desktop)
+            open_workbench_window(open_url, desktop_mode=args.desktop)
         return 0
 
     auto_exit = bool(args.auto_exit_on_close and not keep_alive_flag)
-    try:
-        phase6_mcp._check_catalog(catalog_dir)
+
+    def _bind_server(bind_host: str, bind_port: int, bind_token: str | None, bind_auto_exit: bool, allow_auto_port: bool):
         candidates = (
-            [preferred_port, *range(preferred_port + 1, preferred_port + 11)]
-            if (args.auto_port and preferred_port > 0)
-            else [preferred_port]
+            [bind_port, *range(bind_port + 1, bind_port + 11)]
+            if (allow_auto_port and bind_port > 0)
+            else [bind_port]
         )
-        server = None
         last_exc: Exception | None = None
         for candidate_port in candidates:
             try:
-                server = create_server(
-                    host=host,
+                return create_server(
+                    host=bind_host,
                     port=candidate_port,
                     catalog_directory=catalog_dir,
                     cases_dir=args.cases_dir,
                     profile_path=args.agent_config,
                     toolset=args.toolset,
-                    api_token=api_token,
-                    auto_exit_on_close=auto_exit,
+                    api_token=bind_token,
+                    auto_exit_on_close=bind_auto_exit,
+                    supports_rebind=True,
                 )
-                break
             except OSError as exc:
                 last_exc = exc
-        if server is None:
-            raise last_exc or RuntimeError("port_bind_failed")
+        raise last_exc or RuntimeError("port_bind_failed")
+
+    try:
+        phase6_mcp._check_catalog(catalog_dir)
+        server = _bind_server(host, preferred_port, api_token, auto_exit, args.auto_port)
     except Exception as exc:
         msg = f"启动失败：{exc}"
         print(msg, file=sys.stderr)
         _show_startup_error(msg)
         return 2
 
-    actual_host, actual_port = server.server_address[:2]
-    open_host = "127.0.0.1" if actual_host in ("0.0.0.0", "::", "") else actual_host
-    url = f"http://{open_host}:{actual_port}/"
     runtime_file = ROOT / ".private" / "workbench_runtime.json"
-    try:
-        runtime_file.parent.mkdir(parents=True, exist_ok=True)
-        runtime_file.write_text(
-            json.dumps({
-                "pid": os.getpid(),
-                "url": url,
-                "toolset": args.toolset,
-                "auto_exit_on_close": auto_exit,
-                "started_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
-            }, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-        )
-    except OSError:
-        pass
 
-    stop_watchdog = threading.Event()
-    if auto_exit:
-        st = server.workbench_state  # type: ignore[attr-defined]
+    def _write_runtime_info(srv: ThreadingHTTPServer, cur_auto_exit: bool) -> tuple[str, str]:
+        actual_host, actual_port = srv.server_address[:2]
+        open_host = "127.0.0.1" if actual_host in ("0.0.0.0", "::", "") else actual_host
+        base_url = f"http://{open_host}:{actual_port}/"
+        st_tok = srv.workbench_state.api_token  # type: ignore[attr-defined]
+        open_url = f"{base_url}#token={st_tok}" if st_tok else base_url
+        try:
+            runtime_file.parent.mkdir(parents=True, exist_ok=True)
+            runtime_file.write_text(
+                json.dumps({
+                    "pid": os.getpid(),
+                    "url": base_url,
+                    "bound_host": actual_host,
+                    "port": actual_port,
+                    "toolset": args.toolset,
+                    "auto_exit_on_close": cur_auto_exit,
+                    "started_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                }, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+        except OSError:
+            pass
+        return base_url, open_url
 
-        def _idle_watchdog():
-            while not stop_watchdog.wait(2.0):
-                if st.keep_alive or not st.client_seen:
-                    continue
-                now = time.monotonic()
-                if (
-                    (st.client_left_at is not None and now - st.client_left_at >= 10.0)
-                    or (now - st.last_heartbeat >= st.idle_grace_seconds)
-                ):
-                    server.shutdown()
-                    return
-
-        threading.Thread(target=_idle_watchdog, daemon=True).start()
-
+    url, open_url = _write_runtime_info(server, auto_exit)
     print(f"PCB 压合排查工作台已启动：{url}")
     print(f"MCP Streamable HTTP 端点：{url}mcp (toolset={args.toolset})")
     print("按 Ctrl+C 或关闭工作台窗口即可停止服务。")
     if should_open:
-        threading.Timer(0.4, lambda: open_workbench_window(url, desktop_mode=args.desktop)).start()
+        threading.Timer(0.4, lambda: open_workbench_window(open_url, desktop_mode=args.desktop)).start()
+
     try:
         with readonly_connection_pool():
-            server.serve_forever()
+            while True:
+                stop_watchdog = threading.Event()
+                st = server.workbench_state  # type: ignore[attr-defined]
+                if st.auto_exit_on_close:
+                    def _idle_watchdog(cur_srv=server, cur_st=st, stop_ev=stop_watchdog):
+                        while not stop_ev.wait(2.0):
+                            if cur_st.keep_alive or not cur_st.client_seen:
+                                continue
+                            now = time.monotonic()
+                            if (
+                                (cur_st.client_left_at is not None and now - cur_st.client_left_at >= 10.0)
+                                or (now - cur_st.last_heartbeat >= cur_st.idle_grace_seconds)
+                            ):
+                                cur_srv.shutdown()
+                                return
+
+                    threading.Thread(target=_idle_watchdog, daemon=True).start()
+                try:
+                    server.serve_forever()
+                finally:
+                    stop_watchdog.set()
+                    rebind_req = st.rebind_request
+                    server.server_close()
+
+                if not rebind_req:
+                    break
+                next_host = str(rebind_req.get("host") or DEFAULT_HOST)
+                next_port = int(rebind_req.get("port") or preferred_port)
+                next_token = rebind_req.get("api_token")
+                next_keep_alive = bool(rebind_req.get("keep_alive", True))
+                next_auto_exit = bool(args.auto_exit_on_close and not next_keep_alive)
+                try:
+                    server = _bind_server(next_host, next_port, next_token, next_auto_exit, False)
+                except OSError as exc:
+                    print(f"切换监听地址失败（{next_host}:{next_port}）：{exc}，正在回退原监听…", file=sys.stderr)
+                    server = _bind_server(host, preferred_port, api_token, auto_exit, True)
+                host, preferred_port, api_token, auto_exit = next_host, next_port, next_token, next_auto_exit
+                url, _ = _write_runtime_info(server, auto_exit)
+                print(f"工作台监听已热切换：{url} (host={host})")
     except KeyboardInterrupt:
         print("\n服务已停止。")
     finally:
-        stop_watchdog.set()
-        server.server_close()
         try:
             if runtime_file.is_file():
                 info = json.loads(runtime_file.read_text(encoding="utf-8"))
