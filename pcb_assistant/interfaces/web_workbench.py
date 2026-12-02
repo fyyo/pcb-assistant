@@ -33,6 +33,7 @@ from pcb_assistant.catalog.common import CatalogError, DEFAULT_CATALOG, readonly
 import pcb_assistant.catalog.feedback as pilot_feedback
 import pcb_assistant.config as runtime_config
 import pcb_assistant.interfaces.mcp as phase6_mcp
+import pcb_assistant.interfaces.qrcode_svg as qrcode_svg
 import pcb_assistant.interfaces.workbench as workbench
 from pcb_assistant.interfaces.workbench_ui import WORKBENCH_HTML
 from pcb_assistant.paths import ROOT, python_executable
@@ -210,6 +211,50 @@ def _detect_local_ipv4_addresses() -> list[str]:
     except OSError:
         pass
     return ips
+
+
+def _classify_lan_entries(
+    ips: list[str],
+    port: int,
+    *,
+    api_token: str | None,
+    lan_enabled: bool,
+) -> list[dict]:
+    """Classify and rank LAN/Tailscale IPv4 endpoints with offline QR SVGs."""
+    def _kind_and_priority(ip: str) -> tuple[int, str, str]:
+        parts = ip.split(".")
+        first = int(parts[0]) if parts and parts[0].isdigit() else 0
+        second = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
+        if ip.startswith("192.168.") or first == 10:
+            return (0, "lan", "厂区 Wi-Fi / 局域网（推荐）")
+        if first == 100 and 64 <= second <= 127:
+            return (1, "tailscale", "Tailscale 跨网直连")
+        if first == 172 and 16 <= second <= 31:
+            return (2, "virtual", "虚拟/容器网卡（如 WSL/Docker）")
+        return (2, "other", "其他网卡")
+
+    ranked = sorted(ips, key=lambda ip: (_kind_and_priority(ip)[0], ip))
+    entries: list[dict] = []
+    for idx, ip in enumerate(ranked):
+        prio, kind, label = _kind_and_priority(ip)
+        url = f"http://{ip}:{port}/"
+        pairing_url = f"{url}#token={api_token}" if (lan_enabled and api_token) else url
+        qr_svg = None
+        if lan_enabled:
+            try:
+                qr_svg = qrcode_svg.render_qr_svg(pairing_url, border=3, pixel_size=164)
+            except ValueError:
+                qr_svg = None
+        entries.append({
+            "ip": ip,
+            "kind": kind,
+            "label": label,
+            "recommended": idx == 0 and prio <= 1,
+            "url": url,
+            "pairing_url": pairing_url,
+            "qr_svg": qr_svg,
+        })
+    return entries
 
 
 def _safe_profile_view(
@@ -983,14 +1028,19 @@ def create_server(
                     bound_host, bound_port = self.server.server_address[:2]
                     lan_enabled = bound_host not in LOOPBACK_HOSTS
                     ips = _detect_local_ipv4_addresses()
-                    lan_urls = [f"http://{ip}:{bound_port}/" for ip in ips]
-                    pairing_urls = (
-                        [f"{u}#token={state.api_token}" for u in lan_urls]
-                        if (lan_enabled and state.api_token)
-                        else lan_urls
+                    lan_entries = _classify_lan_entries(
+                        ips, bound_port, api_token=state.api_token, lan_enabled=lan_enabled
                     )
+                    lan_urls = [e["url"] for e in lan_entries]
+                    pairing_urls = [e["pairing_url"] for e in lan_entries]
                     saved_cfg = _load_mobile_config(state.mobile_config_path)
                     is_loopback_client = self.client_address[0] in LOOPBACK_HOSTS
+                    fw_hint = (
+                        f'New-NetFirewallRule -DisplayName "PCB Workbench {bound_port}" '
+                        f'-Direction Inbound -Protocol TCP -LocalPort {bound_port} -Action Allow'
+                        if os.name == "nt"
+                        else f"sudo ufw allow {bound_port}/tcp"
+                    )
                     self._send_json(HTTPStatus.OK, {
                         "lan_enabled": lan_enabled,
                         "bound_host": bound_host,
@@ -999,11 +1049,14 @@ def create_server(
                         "token_hint": (state.api_token[:4] + "…" + state.api_token[-2:])
                         if (state.api_token and len(state.api_token) >= 8)
                         else None,
-                        "lan_ips": ips,
+                        "plain_token": state.api_token if (is_loopback_client and lan_enabled) else None,
+                        "lan_ips": [e["ip"] for e in lan_entries],
                         "lan_urls": lan_urls,
                         "pairing_urls": pairing_urls,
-                        "tailscale_ips": [ip for ip in ips if ip.startswith("100.")],
+                        "lan_entries": lan_entries,
+                        "tailscale_ips": [e["ip"] for e in lan_entries if e["kind"] == "tailscale"],
                         "enable_command": "PCB压合工作台.exe --lan" if os.name == "nt" else "./start_workbench.sh --lan",
+                        "firewall_hint": fw_hint,
                         "saved_config": saved_cfg,
                         "is_loopback_client": is_loopback_client,
                         "supports_rebind": state.supports_rebind,

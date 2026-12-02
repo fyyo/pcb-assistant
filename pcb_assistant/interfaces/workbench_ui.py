@@ -15,10 +15,12 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
 <title>PCB 压合排查工作台</title>
 <style>
   :root {
-    --bg: #f4f6f9;
+    --bg: #f1f5f9;
     --panel: #ffffff;
     --panel-alt: #f8fafc;
+    --panel-2: #f1f5f9;
     --border: #e2e8f0;
+    --border-strong: #cbd5e1;
     --text: #0f172a;
     --muted: #64748b;
     --accent: #2563eb;
@@ -30,22 +32,29 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
     --warn-bg: #fef3c7;
     --danger: #b91c1c;
     --danger-bg: #fee2e2;
+    --shadow-sm: 0 1px 2px rgba(15, 23, 42, .05);
+    --shadow-md: 0 6px 20px rgba(15, 23, 42, .08);
   }
   * { box-sizing: border-box; }
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 99px; }
+  ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
   html, body {
     margin: 0; padding: 0; height: 100%;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
     background: var(--bg); color: var(--text); font-size: 14px; line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
   }
   .app {
     display: grid;
-    grid-template-columns: 248px 1fr 380px;
+    grid-template-columns: 256px 1fr 404px;
     height: 100vh;
     overflow: hidden;
     transition: grid-template-columns .18s ease;
   }
   .app.inspector-collapsed {
-    grid-template-columns: 248px 1fr 0px;
+    grid-template-columns: 256px 1fr 0px;
   }
   .sidebar, .inspector {
     background: var(--panel);
@@ -55,30 +64,35 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
   .sidebar { border-right: 1px solid var(--border); }
   .inspector { border-left: 1px solid var(--border); }
   .app.inspector-collapsed .inspector { border-left: none; }
-  .brand { padding: 14px 15px; border-bottom: 1px solid var(--border); }
-  .brand h1 { margin: 0 0 3px 0; font-size: 15.5px; font-weight: 700; display: flex; align-items: center; justify-content: space-between; }
+  .brand {
+    padding: 15px 15px 13px 15px; border-bottom: 1px solid var(--border);
+    background: linear-gradient(135deg, #f8fafc 0%, #eff6ff 100%);
+  }
+  .brand h1 { margin: 0 0 4px 0; font-size: 15.5px; font-weight: 700; display: flex; align-items: center; justify-content: space-between; letter-spacing: -0.01em; }
   .brand .sub { font-size: 11.5px; color: var(--muted); word-break: break-all; }
   .side-actions {
     padding: 10px 12px; display: flex; flex-direction: column; gap: 7px; border-bottom: 1px solid var(--border);
   }
   .side-search {
-    width: 100%; padding: 6px 9px; border: 1px solid var(--border); border-radius: 7px;
-    font-size: 12px; background: var(--panel-alt); outline: none;
+    width: 100%; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px;
+    font-size: 12px; background: var(--panel-alt); outline: none; transition: border-color .15s, box-shadow .15s;
   }
-  .side-search:focus { border-color: var(--accent); background: var(--panel); }
+  .side-search:focus { border-color: var(--accent); background: var(--panel); box-shadow: 0 0 0 3px rgba(37,99,235,.1); }
   .btn {
     border: 1px solid var(--border); background: var(--panel); color: var(--text);
-    padding: 6px 11px; border-radius: 8px; cursor: pointer; font-size: 12.5px;
-    transition: background .15s, border-color .15s;
+    padding: 6px 11px; border-radius: 8px; cursor: pointer; font-size: 12.5px; font-weight: 500;
+    transition: background .15s, border-color .15s, box-shadow .15s, transform .08s;
     display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+    box-shadow: var(--shadow-sm);
   }
-  .btn:hover { background: var(--panel-alt); border-color: #cbd5e1; }
-  .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
-  .btn.primary:hover { background: var(--accent-hover); }
-  .btn.danger { color: var(--danger); border-color: #fecaca; }
+  .btn:hover { background: var(--panel-alt); border-color: var(--border-strong); }
+  .btn:active { transform: translateY(0.5px); }
+  .btn.primary { background: linear-gradient(180deg, #2563eb 0%, #1d4ed8 100%); color: #fff; border-color: #1d4ed8; }
+  .btn.primary:hover { background: linear-gradient(180deg, #1d4ed8 0%, #1e40af 100%); box-shadow: 0 2px 8px rgba(37,99,235,.25); }
+  .btn.danger { color: var(--danger); border-color: #fecaca; box-shadow: none; }
   .btn.danger:hover { background: var(--danger-bg); }
-  .btn.sm { padding: 3px 8px; font-size: 11.5px; }
-  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .btn.sm { padding: 4px 8px; font-size: 11.5px; border-radius: 7px; }
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
   .case-list { flex: 1; overflow-y: auto; padding: 8px; }
   .case-item {
     padding: 8px 10px; border-radius: 8px; cursor: pointer; margin-bottom: 4px;
@@ -163,12 +177,15 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
   .msg { max-width: 840px; margin: 0 auto 16px auto; display: flex; flex-direction: column; }
   .msg.user { align-items: flex-end; }
   .msg.assistant { align-items: flex-start; }
-  .bubble { padding: 12px 16px; border-radius: 12px; max-width: 100%; word-break: break-word; }
+  .bubble { padding: 13px 16px; border-radius: 14px; max-width: 100%; word-break: break-word; }
   .msg.user .bubble {
-    background: var(--accent); color: #fff; border-bottom-right-radius: 4px; white-space: pre-wrap;
+    background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%); color: #fff;
+    border-bottom-right-radius: 4px; white-space: pre-wrap;
+    box-shadow: 0 3px 10px rgba(37, 99, 235, .18);
   }
   .msg.assistant .bubble {
     background: var(--panel); border: 1px solid var(--border); border-bottom-left-radius: 4px; width: 100%;
+    box-shadow: var(--shadow-sm);
   }
   .md h2, .md h3 { margin: 12px 0 6px 0; font-size: 14.5px; border-bottom: 1px solid #f1f5f9; padding-bottom: 4px; }
   .md h2:first-child, .md h3:first-child { margin-top: 0; }
@@ -202,10 +219,27 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
   .composer textarea:focus { border-color: var(--accent); }
   .tabs { display: flex; border-bottom: 1px solid var(--border); background: var(--panel-alt); }
   .tabs button {
-    flex: 1; padding: 10px 4px; border: none; background: transparent; cursor: pointer;
-    font-size: 12px; font-weight: 600; color: var(--muted); border-bottom: 2px solid transparent;
+    flex: 1; padding: 10px 3px; border: none; background: transparent; cursor: pointer;
+    font-size: 11.5px; font-weight: 600; color: var(--muted); border-bottom: 2px solid transparent;
+    white-space: nowrap; transition: color .15s, background .15s;
   }
+  .tabs button:hover { color: var(--text); }
   .tabs button.active { color: var(--accent); border-bottom-color: var(--accent); background: var(--panel); }
+  .qr-card {
+    display: flex; gap: 14px; align-items: center; flex-wrap: wrap;
+    background: linear-gradient(135deg, #f8fafc 0%, #eff6ff 100%);
+    border: 1px solid #bfdbfe; border-radius: 12px; padding: 14px; margin-top: 8px;
+  }
+  .qr-box {
+    background: #fff; padding: 8px; border-radius: 10px; border: 1px solid var(--border);
+    box-shadow: var(--shadow-sm); line-height: 0; flex-shrink: 0;
+  }
+  .net-pills { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0 4px 0; }
+  .net-pill {
+    border: 1px solid var(--border); background: var(--panel); color: var(--muted);
+    border-radius: 999px; padding: 4px 10px; font-size: 11.5px; font-weight: 600; cursor: pointer;
+  }
+  .net-pill.active { background: var(--accent); color: #fff; border-color: var(--accent); }
   .insp-body { flex: 1; overflow-y: auto; padding: 12px; }
   .sop-section {
     border: 1px solid var(--border); border-radius: 9px; padding: 10px 11px; margin-bottom: 10px; background: var(--panel-alt);
@@ -241,13 +275,14 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
   }
   .note-item .ts { font-size: 11px; color: var(--muted); margin-bottom: 2px; }
   .modal-mask {
-    position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45);
+    position: fixed; inset: 0; background: rgba(15, 23, 42, 0.48); backdrop-filter: blur(3px);
     display: none; align-items: center; justify-content: center; z-index: 50;
   }
   .modal-mask.open { display: flex; }
   .modal {
-    background: var(--panel); border-radius: 12px; width: 580px; max-width: 94vw;
-    max-height: 90vh; overflow-y: auto; padding: 20px; box-shadow: 0 20px 50px rgba(0,0,0,.2);
+    background: var(--panel); border-radius: 14px; width: 600px; max-width: 94vw;
+    max-height: 90vh; overflow-y: auto; padding: 20px 22px;
+    box-shadow: 0 24px 60px rgba(15,23,42,.24); border: 1px solid rgba(226,232,240,.8);
   }
   .modal h3 { margin: 0 0 12px 0; font-size: 16px; }
   .field { margin-bottom: 11px; }
@@ -2229,19 +2264,86 @@ async function loadMobileModal() {
     banner.innerHTML = `<div class="note-item" style="background:var(--ok-bg);color:var(--ok);border-color:#bbf7d0;">
       ✅ 局域网安全接入已开启（监听 <code>0.0.0.0:${esc(info.port)}</code> · 口令前缀：<code>${esc(info.token_hint || '已启用')}</code>）
     </div>`;
-    const urls = info.pairing_urls || info.lan_urls || [];
-    box.innerHTML = `<div style="margin:6px 0 4px 0;font-weight:600;color:var(--text);">在车间手机浏览器中打开以下免输口令配对链接（建议随后「添加到主屏幕」）：</div>`
-      + (urls.map(u => `<div class="trace-box" style="display:flex;justify-content:space-between;align-items:center;gap:8px;word-break:break-all;margin-bottom:6px;">
-          <span>${esc(u)}</span>
-          <button type="button" class="btn sm copy-mob-url" data-url="${esc(u)}">复制</button>
-        </div>`).join('')
-        || '<div class="hint">未检测到非回环 IPv4 地址，请确认电脑已连入厂区 Wi-Fi 或 Tailscale。</div>');
-    box.querySelectorAll('.copy-mob-url').forEach(b => {
-      b.onclick = async () => {
-        await navigator.clipboard.writeText(b.dataset.url);
-        showToast('已复制手机配对链接', 'ok');
+    const entries = info.lan_entries || [];
+    if (!entries.length) {
+      box.innerHTML = '<div class="hint">未检测到非回环 IPv4 地址，请确认电脑已连入厂区 Wi-Fi 或 Tailscale。</div>';
+      return;
+    }
+
+    let selectedIdx = 0;
+    let showPlainToken = false;
+
+    const renderQrArea = () => {
+      const cur = entries[selectedIdx] || entries[0];
+      const pills = entries.map((e, i) => {
+        const tag = e.kind === 'lan' ? '🏢 Wi-Fi' : (e.kind === 'tailscale' ? '🌐 Tailscale' : '🧩 虚拟网卡');
+        return `<button type="button" class="net-pill${i === selectedIdx ? ' active' : ''}" data-nidx="${i}">${tag} · ${esc(e.ip)}</button>`;
+      }).join('');
+      const tokRow = info.plain_token
+        ? `<div style="margin-top:6px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;">
+            <span class="muted">访问口令：</span>
+            <code>${esc(showPlainToken ? info.plain_token : (info.token_hint || '••••••••'))}</code>
+            <button type="button" class="btn sm" id="toggleMobTokBtn">${showPlainToken ? '🙈 隐藏' : '👁 显示口令'}</button>
+            <button type="button" class="btn sm" id="copyMobTokBtn">复制口令</button>
+          </div>`
+        : '';
+      box.innerHTML = `
+        <div style="font-size:12px;font-weight:600;color:var(--text);">选择手机所在网络（已自动优先推荐厂区 Wi-Fi / Tailscale）：</div>
+        <div class="net-pills">${pills}</div>
+        <div class="qr-card">
+          ${cur.qr_svg ? `<div class="qr-box">${cur.qr_svg}</div>` : ''}
+          <div style="flex:1;min-width:210px;">
+            <div style="font-weight:700;font-size:13px;margin-bottom:4px;">📱 手机扫码免输口令直连</div>
+            <div class="hint" style="margin:0 0 8px 0;line-height:1.5;">
+              1. 手机相机 / 微信扫码打开即自动登录<br/>
+              2. 点浏览器菜单「添加到主屏幕」即变原生 App<br/>
+              3. 支持车间后置摄像头拍压机屏 OCR
+            </div>
+            <div style="font-size:11.5px;color:var(--muted);word-break:break-all;margin-bottom:8px;">
+              <strong>${esc(cur.label)}</strong>：<code>${esc(cur.url)}</code>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" class="btn sm primary" id="copyPairUrlBtn">📋 复制免密配对链接</button>
+              <button type="button" class="btn sm" id="copyShortUrlBtn">🔗 仅复制短网址</button>
+            </div>
+            ${tokRow}
+          </div>
+        </div>
+        ${info.firewall_hint ? `<details style="margin-top:8px;font-size:12px;color:var(--muted);">
+          <summary style="cursor:pointer;">🛡 手机扫码后打不开？查看本机防火墙放行命令</summary>
+          <div class="trace-box" style="margin-top:5px;display:flex;justify-content:space-between;align-items:center;gap:8px;word-break:break-all;">
+            <span>${esc(info.firewall_hint)}</span>
+            <button type="button" class="btn sm" id="copyFwBtn">复制</button>
+          </div>
+        </details>` : ''}`;
+
+      box.querySelectorAll('.net-pill').forEach(p => {
+        p.onclick = () => { selectedIdx = parseInt(p.dataset.nidx, 10) || 0; renderQrArea(); };
+      });
+      const pairBtn = document.getElementById('copyPairUrlBtn');
+      if (pairBtn) pairBtn.onclick = async () => {
+        await navigator.clipboard.writeText(cur.pairing_url);
+        showToast('已复制免密配对链接', 'ok');
       };
-    });
+      const shortBtn = document.getElementById('copyShortUrlBtn');
+      if (shortBtn) shortBtn.onclick = async () => {
+        await navigator.clipboard.writeText(cur.url);
+        showToast('已复制短网址（需在手机端输入口令）', 'ok');
+      };
+      const togBtn = document.getElementById('toggleMobTokBtn');
+      if (togBtn) togBtn.onclick = () => { showPlainToken = !showPlainToken; renderQrArea(); };
+      const cpTok = document.getElementById('copyMobTokBtn');
+      if (cpTok && info.plain_token) cpTok.onclick = async () => {
+        await navigator.clipboard.writeText(info.plain_token);
+        showToast('已复制访问口令', 'ok');
+      };
+      const fwBtn = document.getElementById('copyFwBtn');
+      if (fwBtn && info.firewall_hint) fwBtn.onclick = async () => {
+        await navigator.clipboard.writeText(info.firewall_hint);
+        showToast('已复制防火墙放行命令（管理员终端执行）', 'ok');
+      };
+    };
+    renderQrArea();
   } catch (e) {
     banner.innerHTML = `<div style="color:var(--danger);">检测失败：${esc(e.message)}</div>`;
   }

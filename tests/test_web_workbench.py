@@ -550,6 +550,18 @@ class WebWorkbenchTests(SyntheticCatalogTestCase):
                 self.assertEqual(status, 200)
                 self.assertFalse(disabled["lan_enabled"])
                 self.assertEqual(web_workbench._load_mobile_config(cfg_file)["lan_enabled"], False)
+
+                # Smart IP classification ranks Wi-Fi > Tailscale > virtual and generates offline QR SVG
+                entries = web_workbench._classify_lan_entries(
+                    ["172.24.0.1", "100.88.12.3", "192.168.1.25"],
+                    8765,
+                    api_token="shopfloor-2026",
+                    lan_enabled=True,
+                )
+                self.assertEqual([e["kind"] for e in entries], ["lan", "tailscale", "virtual"])
+                self.assertTrue(entries[0]["recommended"])
+                self.assertIn("<svg", entries[0]["qr_svg"])
+                self.assertIn("#token=shopfloor-2026", entries[0]["pairing_url"])
             finally:
                 server.shutdown()
                 server.server_close()
