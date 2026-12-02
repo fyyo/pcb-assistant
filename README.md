@@ -31,7 +31,7 @@
 ## 核心能力与工作台 2.0
 
 ### 1. 零依赖跨平台桌面与手机工作台（Windows / macOS / Linux）
-运行 [start_workbench.bat](start_workbench.bat)（Windows）或 [start_workbench.sh](start_workbench.sh)（macOS / Linux）自动以独立应用窗口打开（支持一键生成桌面图标、关窗自动退出后台，以及 `--lan` 车间手机端 PWA 拍照直连）：
+Windows 直接双击根目录 `PCB压合工作台.exe`（由 [build_exe.ps1](scripts/launcher/build_exe.ps1) 编译的无黑框原生启动器），macOS / Linux 运行 [start_workbench.sh](start_workbench.sh)，自动以独立应用窗口打开（支持一键生成桌面图标、关窗自动退出后台，以及在顶部 **「📱 手机端」** 界面一键开启车间手机 PWA 拍照直连）：
 
 - **SSE 实时查证轨迹**：不再干等转圈，气泡内实时滚动推送执行步骤（`提取板材事实 → 反证排除 → 检索证据 → 两跳追查附件 → 脱敏与引用核验`）。
 - **结构化 SOP 病例看板**：自动提取板材、层数、发生位置与绿色「已排除/正常」观测标签；对与现场正常数据矛盾的候选原因自动施加**反证阻尼降权**，并将待核实项渲染为**一键点选追问芯片**。
@@ -85,14 +85,16 @@ flowchart LR
 git clone https://github.com/fyyo/pcb-assistant.git
 cd pcb-assistant
 
-# Windows：使用 start_workbench.bat；macOS / Linux：使用 ./start_workbench.sh
+# Windows：运行一次脚本生成根目录无黑框 PCB压合工作台.exe 后直接双击启动
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/launcher/build_exe.ps1
+
+# macOS / Linux：使用 ./start_workbench.sh
 ./start_workbench.sh --init-venv   # 可选：初始化 .venv 并安装核心中文分词
 ./start_workbench.sh --doctor      # 一键环境与知识库体检
 ./start_workbench.sh               # 打开独立桌面工作台窗口（关窗自动退出）
-./start_workbench.sh --lan         # 开启车间局域网手机端 PWA 安全接入（自动生成口令）
 ```
 
-> Windows 用户还可在工作台左下角点击 **「🖥 图标」** 一键生成无黑框桌面快捷方式（或运行 `start_workbench.bat --build-exe` 编译原生 7 KB 启动器）。
+> 工作台顶部 **「📱 手机端」** 支持直接在界面一键开关局域网/Tailscale 手机接入、修改端口与重置访问口令；左下角 **「🖥 图标」** 支持跨平台一键生成桌面快捷方式。
 
 ### 方式二：标准 Python 包安装与命令行
 

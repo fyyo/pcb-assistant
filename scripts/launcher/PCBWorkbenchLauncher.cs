@@ -41,14 +41,16 @@ namespace PCBWorkbenchLauncher
 
             bool restart = false;
             bool keepAlive = false;
+            bool lanMode = false;
             foreach (string a in args)
             {
                 if (string.Equals(a, "--restart", StringComparison.OrdinalIgnoreCase)) restart = true;
                 if (string.Equals(a, "--keep-alive", StringComparison.OrdinalIgnoreCase)) keepAlive = true;
+                if (string.Equals(a, "--lan", StringComparison.OrdinalIgnoreCase)) lanMode = true;
             }
 
             // Fast path: if workbench is already running and not restarting, pop the window immediately.
-            if (!restart && ProbeHealth("http://127.0.0.1:8765/api/health"))
+            if (!restart && !lanMode && ProbeHealth("http://127.0.0.1:8765/api/health"))
             {
                 OpenAppWindow("http://127.0.0.1:8765/");
                 return 0;
@@ -58,7 +60,7 @@ namespace PCBWorkbenchLauncher
             if (string.IsNullOrEmpty(pyw))
             {
                 MessageBox.Show(
-                    "未检测到 .venv\\Scripts\\pythonw.exe 或系统 Python 3.11+。\n请先运行 start_workbench.bat --init-venv 完成初始化。",
+                    "未检测到 .venv\\Scripts\\pythonw.exe 或系统 Python 3.11+。\n请先创建虚拟环境并安装依赖：\npython -m venv .venv && .venv\\Scripts\\pip install -r requirements/requirements-core.txt",
                     "PCB 压合排查工作台",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning
@@ -66,7 +68,8 @@ namespace PCBWorkbenchLauncher
                 return 1;
             }
 
-            string extra = keepAlive ? "--keep-alive" : "--auto-exit-on-close";
+            string extra = (keepAlive || lanMode) ? "--keep-alive" : "--auto-exit-on-close";
+            if (lanMode) extra += " --lan";
             if (restart) extra += " --restart";
 
             var psi = new ProcessStartInfo

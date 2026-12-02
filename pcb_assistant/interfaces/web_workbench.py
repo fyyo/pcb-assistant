@@ -365,19 +365,29 @@ def create_desktop_shortcut(target_dir: Path | None = None) -> dict:
     if os.name == "nt":
         if not desktop.is_dir():
             raise CatalogError("desktop_directory_not_found")
-        exe_path = (ROOT / "scripts" / "launcher" / "PCBWorkbenchLauncher.exe").resolve()
-        vbs_path = (ROOT / "scripts" / "launcher" / "workbench_windows.vbs").resolve()
-        if not exe_path.is_file() and not vbs_path.is_file():
-            raise CatalogError("launcher_missing")
+        exe_path = (ROOT / "PCB压合工作台.exe").resolve()
+        if not exe_path.is_file():
+            build_ps1 = (ROOT / "scripts" / "launcher" / "build_exe.ps1").resolve()
+            if build_ps1.is_file():
+                subprocess.run(
+                    ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(build_ps1)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
         shortcut_path = desktop / "PCB 压合排查工作台.lnk"
         use_exe = exe_path.is_file()
+        py = Path(python_executable())
+        pyw = py.with_name("pythonw.exe")
+        fallback_py = str(pyw if pyw.is_file() else py)
+        fallback_args = f'-X utf8 -B "{(ROOT / "knowledge_catalog.py").resolve()}" web --desktop --reuse-running --auto-port --auto-exit-on-close'
         ps_script = (
             "$ws = New-Object -ComObject WScript.Shell; "
             "$sc = $ws.CreateShortcut($env:PCB_LNK_PATH); "
             "if ($env:PCB_USE_EXE -eq '1') { "
             "  $sc.TargetPath = $env:PCB_EXE_PATH; $sc.Arguments = ''; "
             "} else { "
-            "  $sc.TargetPath = 'wscript.exe'; $sc.Arguments = '\"' + $env:PCB_VBS_PATH + '\"'; "
+            "  $sc.TargetPath = $env:PCB_PY_PATH; $sc.Arguments = $env:PCB_PY_ARGS; "
             "} "
             "$sc.WorkingDirectory = $env:PCB_ROOT_DIR; "
             "$sc.Description = 'PCB 压合知识库与受控排查工作台'; "
@@ -389,7 +399,8 @@ def create_desktop_shortcut(target_dir: Path | None = None) -> dict:
         env["PCB_LNK_PATH"] = str(shortcut_path)
         env["PCB_USE_EXE"] = "1" if use_exe else "0"
         env["PCB_EXE_PATH"] = str(exe_path)
-        env["PCB_VBS_PATH"] = str(vbs_path)
+        env["PCB_PY_PATH"] = fallback_py
+        env["PCB_PY_ARGS"] = fallback_args
         env["PCB_ROOT_DIR"] = str(ROOT)
         completed = subprocess.run(
             ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_script],
@@ -930,7 +941,7 @@ def create_server(
                         "lan_urls": lan_urls,
                         "pairing_urls": pairing_urls,
                         "tailscale_ips": [ip for ip in ips if ip.startswith("100.")],
-                        "enable_command": "start_workbench.bat --lan" if os.name == "nt" else "./start_workbench.sh --lan",
+                        "enable_command": "PCB压合工作台.exe --lan" if os.name == "nt" else "./start_workbench.sh --lan",
                         "saved_config": saved_cfg,
                         "is_loopback_client": is_loopback_client,
                         "supports_rebind": state.supports_rebind,

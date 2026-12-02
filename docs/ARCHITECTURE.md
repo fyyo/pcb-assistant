@@ -31,7 +31,7 @@ flowchart LR
 | 数据维护与评审 | `scripts/data/`、`scripts/audits/`、`scripts/evaluation/` | 独立运行的数据处理、核验与人工复核工具 |
 | 可选实验 | `scripts/experimental/` | OpenViking 影子检索工具 |
 
-根目录保留 `knowledge_catalog.py`、`phase6_mcp.py` 两个薄 Python 启动入口及 Windows 双击启动脚本 `start_workbench.bat`；核心实现分别位于 `pcb_assistant.catalog.cli`、`pcb_assistant.interfaces.mcp` 和 `pcb_assistant.interfaces.web_workbench`。`agent.mcp` 也是同一协议实现的兼容入口。包内工具使用 `python -m` 启动，工作区路径由 `pcb_assistant.paths.ROOT` 统一定位。
+根目录保留 `knowledge_catalog.py`、`phase6_mcp.py` 两个薄 Python 启动入口，以及跨平台启动器（Windows 为根目录原生 `PCB压合工作台.exe`，macOS/Linux 为 `start_workbench.sh`）；核心实现分别位于 `pcb_assistant.catalog.cli`、`pcb_assistant.interfaces.mcp` 和 `pcb_assistant.interfaces.web_workbench`。`agent.mcp` 也是同一协议实现的兼容入口。包内工具使用 `python -m` 启动，工作区路径由 `pcb_assistant.paths.ROOT` 统一定位。
 
 旧 `phase6_` 模块按职责迁入 `interfaces/` 和 `evaluation/`；接口 schema 名称、协议版本及 `contracts/phase6/` 资料位置保持兼容。评测共用 `evaluation/common.py` 的复核时间检查和保序去重函数。
 

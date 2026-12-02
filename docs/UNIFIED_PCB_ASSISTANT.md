@@ -119,7 +119,7 @@ $env:DEEPSEEK_API_KEY = '<你的密钥>'
 
 ## 本机 Web 工作台与 HTTP/MCP 服务（双击即用）
 
-Windows 下可直接双击根目录的 `start_workbench.bat`，或通过命令启动零依赖本机 Web 工作台（默认仅监听 `127.0.0.1:8765`）：
+Windows 下可直接双击根目录的 `PCB压合工作台.exe`（macOS / Linux 运行 `./start_workbench.sh`），或通过命令启动零依赖本机 Web 工作台（默认仅监听 `127.0.0.1:8765`）：
 
 ```powershell
 .venv\Scripts\python.exe -X utf8 -B knowledge_catalog.py --catalog data/my_catalog web --open
