@@ -208,7 +208,7 @@ def _show_startup_error(message: str) -> None:
 
 
 def _find_chromium_app_browser() -> str | None:
-    """Find Microsoft Edge or Google Chrome on Windows/Linux for chromeless --app mode."""
+    """Find Microsoft Edge or Google Chrome on Windows/macOS/Linux for chromeless --app mode."""
     if os.name == "nt":
         candidates = [
             shutil.which("msedge"),
@@ -221,6 +221,15 @@ def _find_chromium_app_browser() -> str | None:
         for item in candidates:
             if item and Path(item).is_file():
                 return str(item)
+    elif sys.platform == "darwin":
+        candidates = [
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+            "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        ]
+        for item in candidates:
+            if Path(item).is_file():
+                return item
     else:
         for name in ("microsoft-edge", "google-chrome", "chromium", "chromium-browser"):
             found = shutil.which(name)
@@ -235,14 +244,20 @@ def open_workbench_window(url: str, *, desktop_mode: bool = False) -> str:
         browser_bin = _find_chromium_app_browser()
         if browser_bin:
             try:
-                creationflags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(
-                    subprocess, "CREATE_NO_WINDOW", 0
-                )
+                kwargs = {
+                    "stdout": subprocess.DEVNULL,
+                    "stderr": subprocess.DEVNULL,
+                }
+                if os.name == "nt":
+                    kwargs["creationflags"] = (
+                        getattr(subprocess, "DETACHED_PROCESS", 0)
+                        | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                    )
+                else:
+                    kwargs["start_new_session"] = True
                 subprocess.Popen(
                     [browser_bin, f"--app={url}", "--window-size=1380,880"],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    creationflags=creationflags,
+                    **kwargs,
                 )
                 return "desktop_app"
             except OSError:
@@ -252,53 +267,80 @@ def open_workbench_window(url: str, *, desktop_mode: bool = False) -> str:
 
 
 def create_desktop_shortcut(target_dir: Path | None = None) -> dict:
-    """Create a zero-console Windows .lnk shortcut preferring PCB压合工作台.exe over .vbs."""
-    if os.name != "nt":
-        raise CatalogError("desktop_shortcut_windows_only")
-    exe_path = (ROOT / "PCB压合工作台.exe").resolve()
-    vbs_path = (ROOT / "PCB压合工作台.vbs").resolve()
-    if not exe_path.is_file() and not vbs_path.is_file():
-        raise CatalogError("launcher_missing")
-
+    """Create a cross-platform desktop launcher shortcut (Windows .lnk / macOS .command / Linux .desktop)."""
     if target_dir is not None:
         desktop = Path(target_dir).expanduser().resolve()
     else:
         desktop = Path(os.path.expanduser("~/Desktop")).resolve()
-    if not desktop.is_dir():
-        raise CatalogError("desktop_directory_not_found")
 
-    shortcut_path = desktop / "PCB 压合排查工作台.lnk"
-    use_exe = exe_path.is_file()
-    ps_script = (
-        "$ws = New-Object -ComObject WScript.Shell; "
-        "$sc = $ws.CreateShortcut($env:PCB_LNK_PATH); "
-        "if ($env:PCB_USE_EXE -eq '1') { "
-        "  $sc.TargetPath = $env:PCB_EXE_PATH; $sc.Arguments = ''; "
-        "} else { "
-        "  $sc.TargetPath = 'wscript.exe'; $sc.Arguments = '\"' + $env:PCB_VBS_PATH + '\"'; "
-        "} "
-        "$sc.WorkingDirectory = $env:PCB_ROOT_DIR; "
-        "$sc.Description = 'PCB 压合知识库与受控排查工作台'; "
-        "$edge = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'; "
-        "if (Test-Path $edge) { $sc.IconLocation = \"$edge,0\" }; "
-        "$sc.Save()"
+    if os.name == "nt":
+        if not desktop.is_dir():
+            raise CatalogError("desktop_directory_not_found")
+        exe_path = (ROOT / "scripts" / "launcher" / "PCBWorkbenchLauncher.exe").resolve()
+        vbs_path = (ROOT / "scripts" / "launcher" / "workbench_windows.vbs").resolve()
+        if not exe_path.is_file() and not vbs_path.is_file():
+            raise CatalogError("launcher_missing")
+        shortcut_path = desktop / "PCB 压合排查工作台.lnk"
+        use_exe = exe_path.is_file()
+        ps_script = (
+            "$ws = New-Object -ComObject WScript.Shell; "
+            "$sc = $ws.CreateShortcut($env:PCB_LNK_PATH); "
+            "if ($env:PCB_USE_EXE -eq '1') { "
+            "  $sc.TargetPath = $env:PCB_EXE_PATH; $sc.Arguments = ''; "
+            "} else { "
+            "  $sc.TargetPath = 'wscript.exe'; $sc.Arguments = '\"' + $env:PCB_VBS_PATH + '\"'; "
+            "} "
+            "$sc.WorkingDirectory = $env:PCB_ROOT_DIR; "
+            "$sc.Description = 'PCB 压合知识库与受控排查工作台'; "
+            "$edge = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'; "
+            "if (Test-Path $edge) { $sc.IconLocation = \"$edge,0\" }; "
+            "$sc.Save()"
+        )
+        env = dict(os.environ)
+        env["PCB_LNK_PATH"] = str(shortcut_path)
+        env["PCB_USE_EXE"] = "1" if use_exe else "0"
+        env["PCB_EXE_PATH"] = str(exe_path)
+        env["PCB_VBS_PATH"] = str(vbs_path)
+        env["PCB_ROOT_DIR"] = str(ROOT)
+        completed = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_script],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        if completed.returncode != 0 or not shortcut_path.is_file():
+            raise CatalogError("shortcut_creation_failed")
+        return {"status": "created", "platform": "windows", "shortcut_path": str(shortcut_path)}
+
+    sh_path = (ROOT / "start_workbench.sh").resolve()
+    if not sh_path.is_file():
+        raise CatalogError("launcher_missing")
+
+    if sys.platform == "darwin":
+        if not desktop.is_dir():
+            raise CatalogError("desktop_directory_not_found")
+        cmd_path = desktop / "PCB-Workbench.command"
+        cmd_path.write_text(f'#!/usr/bin/env bash\nexec "{sh_path}"\n', encoding="utf-8")
+        cmd_path.chmod(0o755)
+        return {"status": "created", "platform": "macos", "shortcut_path": str(cmd_path)}
+
+    # Linux XDG .desktop launcher
+    apps_dir = desktop if desktop.is_dir() else Path(os.path.expanduser("~/.local/share/applications")).resolve()
+    apps_dir.mkdir(parents=True, exist_ok=True)
+    desk_path = apps_dir / "pcb-workbench.desktop"
+    desk_path.write_text(
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        "Name=PCB Lamination Workbench\n"
+        f"Exec=\"{sh_path}\"\n"
+        f"Path={ROOT}\n"
+        "Terminal=false\n"
+        "Categories=Utility;Development;\n",
+        encoding="utf-8",
     )
-    env = dict(os.environ)
-    env["PCB_LNK_PATH"] = str(shortcut_path)
-    env["PCB_USE_EXE"] = "1" if use_exe else "0"
-    env["PCB_EXE_PATH"] = str(exe_path)
-    env["PCB_VBS_PATH"] = str(vbs_path)
-    env["PCB_ROOT_DIR"] = str(ROOT)
-    completed = subprocess.run(
-        ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_script],
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=15,
-    )
-    if completed.returncode != 0 or not shortcut_path.is_file():
-        raise CatalogError("shortcut_creation_failed")
-    return {"status": "created", "shortcut_path": str(shortcut_path), "target": "exe" if use_exe else "vbs"}
+    desk_path.chmod(0o755)
+    return {"status": "created", "platform": "linux", "shortcut_path": str(desk_path)}
 
 
 def _render_case_markdown_text(case_data: dict) -> str:
@@ -784,7 +826,7 @@ def create_server(
                         "lan_urls": lan_urls,
                         "pairing_urls": pairing_urls,
                         "tailscale_ips": [ip for ip in ips if ip.startswith("100.")],
-                        "enable_command": "start_workbench.bat --lan",
+                        "enable_command": "start_workbench.bat --lan" if os.name == "nt" else "./start_workbench.sh --lan",
                     })
                     return
                 if path == "/api/cases":

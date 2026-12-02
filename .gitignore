@@ -56,3 +56,4 @@ build/
 /PUBLIC_KNOWLEDGE.md
 /PUBLIC_KNOWLEDGE_V2.md
 /PCB压合工作台.exe
+/scripts/launcher/*.exe

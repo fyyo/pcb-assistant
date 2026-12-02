@@ -11,12 +11,27 @@ namespace PCBWorkbenchLauncher
         [STAThread]
         private static int Main(string[] args)
         {
-            string root = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
+            string root = baseDir;
             string entry = Path.Combine(root, "knowledge_catalog.py");
             if (!File.Exists(entry))
             {
+                // Support living under scripts\launcher\ inside the repository.
+                DirectoryInfo parent = Directory.GetParent(baseDir);
+                if (parent != null && parent.Parent != null)
+                {
+                    string candidate = parent.Parent.FullName;
+                    if (File.Exists(Path.Combine(candidate, "knowledge_catalog.py")))
+                    {
+                        root = candidate;
+                        entry = Path.Combine(root, "knowledge_catalog.py");
+                    }
+                }
+            }
+            if (!File.Exists(entry))
+            {
                 MessageBox.Show(
-                    "未找到 knowledge_catalog.py，请将启动器放在项目根目录运行。",
+                    "未找到 knowledge_catalog.py，请确认启动器位于项目根目录或 scripts\\launcher\\ 下。",
                     "PCB 压合排查工作台",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error

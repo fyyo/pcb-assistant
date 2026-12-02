@@ -1,11 +1,12 @@
 Option Explicit
 
-' Windowless launcher for PCB Lamination Workbench (uses pythonw.exe + Edge/Chrome --app window)
-Dim fso, sh, rootDir, pyw, cmd
+' Windowless Windows launcher for PCB Lamination Workbench (lives under scripts\launcher\)
+Dim fso, sh, launcherDir, rootDir, pyw, cmd
 Set fso = CreateObject("Scripting.FileSystemObject")
 Set sh = CreateObject("WScript.Shell")
 
-rootDir = fso.GetParentFolderName(WScript.ScriptFullName)
+launcherDir = fso.GetParentFolderName(WScript.ScriptFullName)
+rootDir = fso.GetParentFolderName(fso.GetParentFolderName(launcherDir))
 sh.CurrentDirectory = rootDir
 
 pyw = rootDir & "\.venv\Scripts\pythonw.exe"

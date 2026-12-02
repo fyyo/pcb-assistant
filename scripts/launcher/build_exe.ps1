@@ -1,8 +1,7 @@
-﻿# Build the native zero-console Windows launcher PCB压合工作台.exe using built-in .NET csc.exe
+﻿# Build the native zero-console Windows launcher under scripts/launcher/ using built-in .NET csc.exe
 $ErrorActionPreference = "Stop"
-$Root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $Source = Join-Path $PSScriptRoot "PCBWorkbenchLauncher.cs"
-$Output = Join-Path $Root "PCB压合工作台.exe"
+$Output = Join-Path $PSScriptRoot "PCBWorkbenchLauncher.exe"
 $Csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 
 if (-not (Test-Path $Csc)) {
