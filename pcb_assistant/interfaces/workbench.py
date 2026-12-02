@@ -226,6 +226,113 @@ class CaseWorkspace:
         self.save(case_data)
         return entry
 
+    def update_rca(self, case_data: dict, payload: dict) -> dict:
+        """Persist structured D4 Root Cause Analysis (6M Fishbone + 5-Why) on a case."""
+        if not isinstance(payload, dict):
+            raise CatalogError("invalid_rca_payload")
+        raw_fb = payload.get("fishbone") or {}
+        fishbone = {}
+        for key in ("machine", "material", "method", "environment", "measurement", "man"):
+            items = raw_fb.get(key) if isinstance(raw_fb, dict) else []
+            if not isinstance(items, list):
+                items = []
+            cleaned: list[str] = []
+            for it in items:
+                s = str(it or "").strip()[:180]
+                if s and s not in cleaned:
+                    cleaned.append(s)
+            fishbone[key] = cleaned[:12]
+
+        raw_whys = payload.get("five_whys") or []
+        if not isinstance(raw_whys, list):
+            raw_whys = []
+        five_whys = [str(w or "").strip()[:240] for w in raw_whys[:5]]
+        while len(five_whys) < 5:
+            five_whys.append("")
+
+        rca = {
+            "problem": str(payload.get("problem") or case_data.get("title") or "").strip()[:240],
+            "fishbone": fishbone,
+            "five_whys": five_whys,
+            "root_cause": str(payload.get("root_cause") or "").strip()[:300],
+            "updated_at": _utc_now(),
+        }
+        case_data["rca"] = rca
+        self.save(case_data)
+        return rca
+
+    def auto_draft_rca(self, case_data: dict) -> dict:
+        """Deterministically draft a 6M Fishbone + 5-Why starting point from the latest SOP state."""
+        turns = case_data.get("turns") or []
+        last_sop = next(
+            (t.get("sop") for t in reversed(turns) if isinstance(t, dict) and t.get("sop")),
+            None,
+        )
+        fishbone: dict[str, list[str]] = {
+            "machine": [],
+            "material": [],
+            "method": [],
+            "environment": [],
+            "measurement": [],
+            "man": [],
+        }
+        buckets = (
+            ("machine", ("压机", "热盘", "真空", "钢板", "缓冲垫", "设备", "油压", "加压机构", "加热")),
+            ("material", ("板材", "PP", "半固化片", "树脂", "铜箔", "吸潮", "吸湿", "老化", "棕化", "黑化", "流胶", "胶量", "介质")),
+            ("method", ("升温", "曲线", "配方", "烘板", "烘烤", "铆钉", "叠构", "对称", "程序", "压力", "保压", "冷却", "窗口")),
+            ("environment", ("湿度", "环境", "洁净", "露点", "存储", "温湿", "车间")),
+            ("measurement", ("切片", "测厚", "X-Ray", "曲线记录", "检测", "监控", "热电偶")),
+            ("man", ("操作", "配料", "装板", "错料", "清洁", "人为")),
+        )
+
+        def _classify(text: str) -> str:
+            for key, kws in buckets:
+                if any(kw in text for kw in kws):
+                    return key
+            return "method"
+
+        problem = str(case_data.get("title") or "")
+        five_whys = ["", "", "", "", ""]
+        if isinstance(last_sop, dict):
+            defect = str(last_sop.get("defect_label") or "").strip()
+            facts = last_sop.get("facts") or {}
+            parts = [p for p in (facts.get("stackup"), facts.get("material"), facts.get("location"), defect) if p]
+            if parts:
+                problem = " / ".join(str(p) for p in parts)
+            hyps = [h for h in (last_sop.get("hypotheses") or []) if isinstance(h, dict)]
+            active_hyps = [h for h in hyps if not (h.get("contradicting") or [])]
+            for h in active_hyps[:8]:
+                label = str(h.get("cause_label") or h.get("cause_id") or "").strip()
+                if not label:
+                    continue
+                branch = _classify(label)
+                if label not in fishbone[branch]:
+                    fishbone[branch].append(label)
+            for h in active_hyps[:2]:
+                for step in (h.get("verification_steps") or [])[:2]:
+                    s = str(step or "").strip()
+                    if s and s not in fishbone["measurement"] and len(fishbone["measurement"]) < 4:
+                        fishbone["measurement"].append(f"待测：{s}")
+            if active_hyps:
+                top = active_hyps[0]
+                top_label = str(top.get("cause_label") or top.get("cause_id") or "").strip()
+                five_whys[0] = f"现象：{problem or '压合异常'}，首要指向「{top_label}」"
+                steps = [str(s).strip() for s in (top.get("verification_steps") or []) if str(s).strip()]
+                if steps:
+                    five_whys[1] = f"待通过现场复核确认：{steps[0]}"
+            normals = facts.get("normal_observations") or []
+            if normals:
+                excl = "已排除正常项：" + "、".join(str(n) for n in normals[:3])
+                if excl not in fishbone["measurement"]:
+                    fishbone["measurement"].append(excl)
+
+        return self.update_rca(case_data, {
+            "problem": problem,
+            "fishbone": fishbone,
+            "five_whys": five_whys,
+            "root_cause": (case_data.get("rca") or {}).get("root_cause", ""),
+        })
+
     def rename_case(self, case_id: str, title: str) -> dict:
         clean_title = str(title or "").strip()[:120]
         if not clean_title:

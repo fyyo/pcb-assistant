@@ -44,7 +44,7 @@ LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 MAX_REQUEST_BODY_BYTES = 1_000_000
 MAX_UPLOAD_BODY_BYTES = 18_000_000
 _CASE_PATH_RE = re.compile(
-    r"^/api/cases/([A-Za-z0-9][A-Za-z0-9_-]{0,63})(?:/(notes|clear|rename|report|report\.html|files))?$"
+    r"^/api/cases/([A-Za-z0-9][A-Za-z0-9_-]{0,63})(?:/(notes|clear|rename|rca|report|report\.html|files))?$"
 )
 _CASE_FILE_PATH_RE = re.compile(
     r"^/api/cases/([A-Za-z0-9][A-Za-z0-9_-]{0,63})/files/(FILE_[0-9a-f]{16})$"
@@ -461,6 +461,29 @@ def _render_case_markdown_text(case_data: dict) -> str:
         for note in notes:
             lines.append(f"- [{note.get('timestamp', '')}] {note.get('text', '')}")
         lines.append("")
+    rca = case_data.get("rca") if isinstance(case_data.get("rca"), dict) else None
+    if rca:
+        fb = rca.get("fishbone") or {}
+        whys = [w for w in (rca.get("five_whys") or []) if str(w or "").strip()]
+        if any(fb.get(k) for k in ("machine", "material", "method", "environment", "measurement", "man")) or whys or rca.get("root_cause"):
+            lines.append("## D4 根因分析（6M 鱼骨图 & 5-Why）")
+            if rca.get("problem"):
+                lines.append(f"- 聚焦问题：{rca['problem']}")
+            for key, label in (
+                ("machine", "机 Machine"), ("material", "料 Material"), ("method", "法 Method"),
+                ("environment", "环 Environment"), ("measurement", "测 Measurement"), ("man", "人 Man"),
+            ):
+                items = fb.get(key) or []
+                if items:
+                    lines.append(f"- **{label}**：" + "；".join(str(x) for x in items))
+            if whys:
+                lines.append("")
+                lines.append("### 5-Why 追问链")
+                for idx, w in enumerate(whys, start=1):
+                    lines.append(f"{idx}. Why {idx}：{w}")
+            if rca.get("root_cause"):
+                lines.append(f"\n**确认根因**：{rca['root_cause']}")
+            lines.append("")
     turns = case_data.get("turns") or []
     lines.append("## 排查回合记录")
     for idx, turn in enumerate(turns, start=1):
@@ -549,6 +572,44 @@ def _render_case_8d_html(case_data: dict) -> str:
             + "</div>"
         )
 
+    rca = case_data.get("rca") if isinstance(case_data.get("rca"), dict) else None
+    rca_html = ""
+    if rca:
+        fb = rca.get("fishbone") or {}
+        whys = [str(w).strip() for w in (rca.get("five_whys") or []) if str(w or "").strip()]
+        has_fb = any(fb.get(k) for k in ("machine", "material", "method", "environment", "measurement", "man"))
+        if has_fb or whys or rca.get("root_cause"):
+            fb_cells = []
+            for key, label in (
+                ("machine", "机 · Machine"), ("material", "料 · Material"), ("method", "法 · Method"),
+                ("environment", "环 · Environment"), ("measurement", "测 · Measurement"), ("man", "人 · Man"),
+            ):
+                items = fb.get(key) or []
+                body_li = "".join(f"<li>{esc(str(x))}</li>" for x in items) or "<li class='muted'>（暂无）</li>"
+                fb_cells.append(f"<td><strong>{label}</strong><ul style='margin:4px 0 0 16px;padding:0;'>{body_li}</ul></td>")
+            fb_table = (
+                "<table>"
+                f"<tr>{''.join(fb_cells[:3])}</tr>"
+                f"<tr>{''.join(fb_cells[3:])}</tr>"
+                "</table>"
+            )
+            why_rows = "".join(
+                f"<tr><th style='width:14%;'>Why {i}</th><td>{esc(w)}</td></tr>"
+                for i, w in enumerate(whys, start=1)
+            )
+            rc_box = (
+                f"<div class='warn-box' style='background:#ecfdf5;border-color:#10b981;'>"
+                f"<strong>确认根因（D4 Root Cause）：</strong>{esc(str(rca.get('root_cause')))}</div>"
+                if rca.get("root_cause") else ""
+            )
+            rca_html = (
+                "<h2>D4 根因分析（6M 鱼骨图 &amp; 5-Why 追问链）</h2>"
+                + (f"<p><strong>聚焦异常问题：</strong>{esc(str(rca.get('problem')))}</p>" if rca.get("problem") else "")
+                + fb_table
+                + (f"<table>{why_rows}</table>" if why_rows else "")
+                + rc_box
+            )
+
     return f"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -596,6 +657,7 @@ def _render_case_8d_html(case_data: dict) -> str:
     <tr><th style="width:8%;">排序</th><th style="width:28%;">候选原因</th><th style="width:28%;">证据强度 / 反证状态</th><th>建议验证动作</th></tr>
     {hyp_rows or '<tr><td colspan="4">暂无候选原因排序记录。</td></tr>'}
   </table>
+  {rca_html}
   {f'<h2>3. 现场上传对比附件（{len(attachments)} 份）</h2><table><tr><th>文件名</th><th style="width:12%;">类型</th><th style="width:14%;">提取字数</th><th>内容预览</th></tr>{att_rows}</table>' if attachments else ''}
   <h2>{'4' if attachments else '3'}. 现场补充观测与工程师备注</h2>
   {f'<ul>{note_items}</ul>' if note_items else '<p class="muted">暂无现场备注。</p>'}
@@ -1307,6 +1369,13 @@ def create_server(
                     if action == "rename":
                         updated = state.workspace.rename_case(case_id, str(body.get("title") or ""))
                         self._send_json(HTTPStatus.OK, updated)
+                        return
+                    if action == "rca":
+                        if body.get("auto_draft"):
+                            rca = state.workspace.auto_draft_rca(case_data)
+                        else:
+                            rca = state.workspace.update_rca(case_data, body)
+                        self._send_json(HTTPStatus.OK, rca)
                         return
                     if action == "files":
                         filename = str(body.get("filename") or "").strip()

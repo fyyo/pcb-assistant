@@ -375,6 +375,7 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
         <span class="badge" id="profileBadge" style="cursor:pointer;" title="点击切换或配置模型渠道">检测配置…</span>
       </div>
       <div class="topbar-right">
+        <button class="btn sm" id="openCalcBtn" title="压合树脂填充估算、叠构对称性检查与历史板材参数直查">🧮 压合计算</button>
         <button class="btn sm primary" id="promoteCaseBtn" style="display:none;" title="把当前临时对话保存为正式病例">💾 存为病例</button>
         <button class="btn sm" id="exportReportBtn" style="display:none;">📄 MD</button>
         <button class="btn sm" id="print8dBtn" style="display:none;">🖨 8D 报告</button>
@@ -431,9 +432,10 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
   <aside class="inspector">
     <div class="tabs">
       <button class="active" id="tabSop">SOP 看板</button>
+      <button id="tabRca">🐟 D4 根因</button>
       <button id="tabCitations">引用 (<span id="citeCount">0</span>)</button>
       <button id="tabReader">原文阅读</button>
-      <button id="tabNotes">备注/回流 (<span id="noteCount">0</span>)</button>
+      <button id="tabNotes">备注 (<span id="noteCount">0</span>)</button>
     </div>
     <div class="insp-body" id="inspectorBody"></div>
   </aside>
@@ -446,6 +448,101 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
   <button type="button" data-mpane="search"><span>🔍</span><span>直查</span></button>
   <button type="button" data-mpane="cases"><span>📁</span><span>病例</span></button>
 </nav>
+
+<!-- Lamination & Stackup Calculator Modal -->
+<div class="modal-mask" id="calcModal">
+  <div class="modal" style="width:660px;">
+    <h3>🧮 PCB 压合工艺计算与叠构对比工具</h3>
+    <div class="seg" style="margin:8px 0 12px 0;" role="group">
+      <button type="button" id="calcTabPress" class="active">压后介质厚 &amp; 填胶估算</button>
+      <button type="button" id="calcTabSym">叠构对称性 / 翘曲检查</button>
+      <button type="button" id="calcTabMat">库内同板材参数直查</button>
+    </div>
+
+    <div id="calcPanePress">
+      <div style="display:flex; gap:10px; flex-wrap:wrap;">
+        <div class="field" style="flex:1; min-width:190px;">
+          <label>PP 型号预设（可自动填充厚度与 RC%）</label>
+          <select id="calcPpPreset">
+            <option value="106|50|72">106（标称 ~50μm · RC 72%）</option>
+            <option value="1080|76|65" selected>1080（标称 ~76μm · RC 65%）</option>
+            <option value="1080H|82|70">1080 High-RC（标称 ~82μm · RC 70%）</option>
+            <option value="3313|102|58">3313（标称 ~102μm · RC 58%）</option>
+            <option value="2116|118|54">2116（标称 ~118μm · RC 54%）</option>
+            <option value="7628|185|47">7628（标称 ~185μm · RC 47%）</option>
+            <option value="custom">自定义规格…</option>
+          </select>
+        </div>
+        <div class="field" style="width:86px;">
+          <label>PP 张数</label>
+          <input type="number" id="calcPpCount" min="1" max="8" value="2" />
+        </div>
+        <div class="field" style="width:110px;">
+          <label>单张标称(μm)</label>
+          <input type="number" id="calcPpThick" min="20" max="400" value="76" />
+        </div>
+        <div class="field" style="width:92px;">
+          <label>RC (%)</label>
+          <input type="number" id="calcPpRc" min="35" max="85" value="65" />
+        </div>
+      </div>
+      <div style="display:flex; gap:10px; flex-wrap:wrap;">
+        <div class="field" style="flex:1; min-width:130px;">
+          <label>上邻内层铜厚 (oz)</label>
+          <input type="number" id="calcTopCuOz" step="0.5" min="0" max="6" value="1" />
+        </div>
+        <div class="field" style="flex:1; min-width:130px;">
+          <label>上邻残铜率 (%)</label>
+          <input type="number" id="calcTopRc" min="0" max="100" value="55" />
+        </div>
+        <div class="field" style="flex:1; min-width:130px;">
+          <label>下邻内层铜厚 (oz)</label>
+          <input type="number" id="calcBotCuOz" step="0.5" min="0" max="6" value="1" />
+        </div>
+        <div class="field" style="flex:1; min-width:130px;">
+          <label>下邻残铜率 (%)</label>
+          <input type="number" id="calcBotRc" min="0" max="100" value="65" />
+        </div>
+      </div>
+      <div id="calcPressResult" class="note-item" style="margin-top:6px;"></div>
+    </div>
+
+    <div id="calcPaneSym" style="display:none;">
+      <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px;">
+        <button type="button" class="btn sm sym-preset" data-cu="1,1,1,1" data-dk="100,1200,100">4层对称模板</button>
+        <button type="button" class="btn sm sym-preset" data-cu="1,0.5,1,1,0.5,1" data-dk="76,400,152,400,76">6层对称模板</button>
+        <button type="button" class="btn sm sym-preset" data-cu="1,1,0.5,1,1,0.5,1,1" data-dk="76,200,118,200,118,200,76">8层对称模板</button>
+        <button type="button" class="btn sm sym-preset" data-cu="1,1,0.5,1,2,0.5,1,1" data-dk="76,200,118,200,150,200,76">8层不对称示例</button>
+      </div>
+      <div class="field">
+        <label>各层铜厚（从 Top 到 Bottom，逗号分隔，单位 oz）</label>
+        <input type="text" id="calcSymCu" value="1, 1, 0.5, 1, 1, 0.5, 1, 1" />
+      </div>
+      <div class="field">
+        <label>各介质层厚度（Core/PP，从顶到底，逗号分隔，单位 μm）</label>
+        <input type="text" id="calcSymDk" value="76, 200, 118, 200, 118, 200, 76" />
+      </div>
+      <div id="calcSymResult" class="note-item" style="margin-top:6px;"></div>
+    </div>
+
+    <div id="calcPaneMat" style="display:none;">
+      <div style="display:flex; gap:8px; margin-bottom:10px;">
+        <input type="text" id="calcMatInput" placeholder="输入板材或型号，例如：IT-180A、S1000-2M、M6、TU-872…" style="flex:1;padding:7px 10px;border:1px solid var(--border);border-radius:8px;font-size:13px;" />
+        <button type="button" class="btn primary" id="calcMatSearchBtn">检索历史参数</button>
+      </div>
+      <div id="calcMatResults" class="hint">输入板材名称，直接从本机只读 Catalog 检索历史压合温度、压力、升温速率与叠构案例。</div>
+    </div>
+
+    <div class="hint" style="margin-top:8px;">工程说明：公式估算仅作压合排查与叠构预评估参考（1 oz ≈ 35 μm），量产工艺参数请以板材规格书（TDS）及切片实测为准。</div>
+    <div class="modal-foot" style="justify-content:space-between;">
+      <div style="display:flex; gap:6px;">
+        <button class="btn sm" type="button" id="calcToNoteBtn">📝 写入当前病例备注</button>
+        <button class="btn sm" type="button" id="calcToChatBtn">💬 带入对话追问</button>
+      </div>
+      <button class="btn primary" type="button" id="closeCalcBtn">关闭</button>
+    </div>
+  </div>
+</div>
 
 <!-- Mobile Pairing & Config Modal -->
 <div class="modal-mask" id="mobileModal">
@@ -1141,10 +1238,153 @@ function renderInspector() {
   const fbTotal = ((state.feedbackStats || {}).summary || {}).total_feedback || 0;
   document.getElementById('noteCount').textContent = notes.length + fbTotal;
 
-  for (const [id, tab] of [['tabSop','sop'],['tabCitations','citations'],['tabReader','reader'],['tabNotes','notes']]) {
+  for (const [id, tab] of [['tabSop','sop'],['tabRca','rca'],['tabCitations','citations'],['tabReader','reader'],['tabNotes','notes']]) {
     document.getElementById(id).className = state.activeTab === tab ? 'active' : '';
   }
   const body = document.getElementById('inspectorBody');
+
+  if (state.activeTab === 'rca') {
+    const rca = (state.activeCase && state.activeCase.rca) || {
+      problem: (state.activeCase && state.activeCase.title) || '',
+      fishbone: { machine: [], material: [], method: [], environment: [], measurement: [], man: [] },
+      five_whys: ['', '', '', '', ''],
+      root_cause: '',
+    };
+    const fb = rca.fishbone || {};
+    const whys = Array.isArray(rca.five_whys) ? rca.five_whys.slice(0, 5) : [];
+    while (whys.length < 5) whys.push('');
+    const branches = [
+      ['machine', '机 · Machine'],
+      ['material', '料 · Material'],
+      ['method', '法 · Method'],
+      ['environment', '环 · Environment'],
+      ['measurement', '测 · Measurement'],
+      ['man', '人 · Man'],
+    ];
+
+    let rcaHtml = `<div class="sop-section">
+      <h4><span>D4 根因分析（6M 鱼骨图 &amp; 5-Why）</span></h4>
+      <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px;">
+        <button type="button" class="btn sm" id="rcaAutoDraftBtn">✨ 从当前排查一键生成初稿</button>
+        <button type="button" class="btn sm primary" id="rcaSaveBtn">💾 保存并同步 8D 报告</button>
+      </div>
+      <div class="field" style="margin-bottom:8px;">
+        <label>聚焦异常问题（鱼头）</label>
+        <input type="text" id="rcaProblemInput" value="${esc(rca.problem || '')}" placeholder="例如：8层板 IT-180A 压合后板边白斑" />
+      </div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">`;
+
+    for (const [key, label] of branches) {
+      const items = Array.isArray(fb[key]) ? fb[key] : [];
+      rcaHtml += `<div class="note-item" style="margin:0;padding:8px;">
+        <div style="font-weight:700;font-size:12px;margin-bottom:5px;color:var(--accent);">${label}</div>
+        <div style="display:flex;flex-direction:column;gap:4px;margin-bottom:6px;">
+          ${items.map((it, idx) => `<div style="display:flex;justify-content:space-between;align-items:center;gap:4px;background:var(--panel-2);padding:3px 6px;border-radius:6px;font-size:11.5px;">
+            <span style="word-break:break-word;">${esc(it)}</span>
+            <button type="button" class="case-del-btn rca-del-item" data-branch="${key}" data-idx="${idx}" title="移除">×</button>
+          </div>`).join('') || '<span class="hint">暂无条目</span>'}
+        </div>
+        <div style="display:flex;gap:4px;">
+          <input type="text" class="rca-add-input" data-branch="${key}" placeholder="添加要因…" style="flex:1;min-width:0;padding:4px 6px;border:1px solid var(--border);border-radius:6px;font-size:11.5px;" />
+          <button type="button" class="btn sm rca-add-btn" data-branch="${key}" style="padding:3px 7px;">+</button>
+        </div>
+      </div>`;
+    }
+
+    rcaHtml += `</div></div>
+    <div class="sop-section">
+      <h4><span>5-Why 逐层追问链</span></h4>
+      ${whys.map((w, i) => `<div class="field" style="margin-bottom:6px;">
+        <label>Why ${i + 1}</label>
+        <input type="text" class="rca-why-input" data-widx="${i}" value="${esc(w)}" placeholder="第 ${i + 1} 层为什么发生？" />
+      </div>`).join('')}
+      <div class="field" style="margin-top:8px;">
+        <label>最终确认根因（D4 Root Cause，自动写入打印版 8D 报告）</label>
+        <textarea id="rcaRootCauseInput" rows="2" placeholder="经切片/压机曲线复核确认的根本原因…">${esc(rca.root_cause || '')}</textarea>
+      </div>
+    </div>`;
+
+    body.innerHTML = rcaHtml;
+
+    const ensureCaseForRca = async () => {
+      if (state.activeCaseId) return state.activeCaseId;
+      const cid = newCaseId();
+      const created = await api('/api/cases', {
+        method: 'POST',
+        body: JSON.stringify({
+          case_id: cid,
+          turns: state.ephemeralTurns,
+          history: state.ephemeralHistory,
+        }),
+      });
+      state.ephemeralTurns = [];
+      state.ephemeralHistory = [];
+      state.activeCaseId = created.case_id;
+      state.activeCase = created;
+      await loadCases();
+      syncTopbarActions();
+      return cid;
+    };
+
+    const collectRcaFromDom = () => {
+      const curFb = {};
+      for (const [k] of branches) curFb[k] = Array.isArray(fb[k]) ? fb[k].slice() : [];
+      const curWhys = Array.from(body.querySelectorAll('.rca-why-input')).map(el => el.value.trim());
+      return {
+        problem: document.getElementById('rcaProblemInput').value.trim(),
+        fishbone: curFb,
+        five_whys: curWhys,
+        root_cause: document.getElementById('rcaRootCauseInput').value.trim(),
+      };
+    };
+
+    const persistRca = async (payload, toastMsg = 'D4 根因分析已保存（已同步 8D 报告）') => {
+      try {
+        const cid = await ensureCaseForRca();
+        const saved = await api(`/api/cases/${encodeURIComponent(cid)}/rca`, {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        state.activeCase.rca = saved;
+        showToast(toastMsg, 'ok');
+        renderInspector();
+      } catch (err) {
+        showToast('保存 D4 根因失败：' + err.message, 'error');
+      }
+    };
+
+    body.querySelectorAll('.rca-del-item').forEach(btn => {
+      btn.onclick = () => {
+        const p = collectRcaFromDom();
+        p.fishbone[btn.dataset.branch].splice(parseInt(btn.dataset.idx, 10), 1);
+        persistRca(p, '已移除鱼骨图条目');
+      };
+    });
+    body.querySelectorAll('.rca-add-btn').forEach(btn => {
+      btn.onclick = () => {
+        const br = btn.dataset.branch;
+        const inp = body.querySelector(`.rca-add-input[data-branch="${br}"]`);
+        const val = (inp && inp.value || '').trim();
+        if (!val) return;
+        const p = collectRcaFromDom();
+        p.fishbone[br].push(val);
+        persistRca(p, '已添加到鱼骨图');
+      };
+    });
+    body.querySelectorAll('.rca-add-input').forEach(inp => {
+      inp.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          const btn = body.querySelector(`.rca-add-btn[data-branch="${inp.dataset.branch}"]`);
+          if (btn) btn.click();
+        }
+      });
+    });
+    document.getElementById('rcaAutoDraftBtn').onclick = () =>
+      persistRca({ auto_draft: true }, '已根据最新排查自动生成 6M 鱼骨图与 5-Why 初稿');
+    document.getElementById('rcaSaveBtn').onclick = () => persistRca(collectRcaFromDom());
+    return;
+  }
 
   if (state.activeTab === 'sop') {
     let html = '';
@@ -1726,9 +1966,185 @@ document.getElementById('modeLocalBtn').onclick = () => {
   document.getElementById('modeAgentBtn').className = '';
 };
 document.getElementById('tabSop').onclick = () => { state.activeTab = 'sop'; renderInspector(); };
+document.getElementById('tabRca').onclick = () => { state.activeTab = 'rca'; renderInspector(); };
 document.getElementById('tabCitations').onclick = () => { state.activeTab = 'citations'; renderInspector(); };
 document.getElementById('tabReader').onclick = () => { state.activeTab = 'reader'; renderInspector(); };
 document.getElementById('tabNotes').onclick = () => { state.activeTab = 'notes'; renderInspector(); };
+
+// Lamination & Stackup Calculator Modal
+let calcActiveTab = 'press';
+let lastCalcSummary = '';
+
+function switchCalcTab(tab) {
+  calcActiveTab = tab;
+  document.getElementById('calcTabPress').className = tab === 'press' ? 'active' : '';
+  document.getElementById('calcTabSym').className = tab === 'sym' ? 'active' : '';
+  document.getElementById('calcTabMat').className = tab === 'mat' ? 'active' : '';
+  document.getElementById('calcPanePress').style.display = tab === 'press' ? 'block' : 'none';
+  document.getElementById('calcPaneSym').style.display = tab === 'sym' ? 'block' : 'none';
+  document.getElementById('calcPaneMat').style.display = tab === 'mat' ? 'block' : 'none';
+  if (tab === 'press') computePressOut();
+  if (tab === 'sym') computeSymmetry();
+}
+
+function computePressOut() {
+  const n = Math.max(1, parseInt(document.getElementById('calcPpCount').value, 10) || 1);
+  const tPp = Math.max(10, parseFloat(document.getElementById('calcPpThick').value) || 76);
+  const rc = Math.max(30, Math.min(90, parseFloat(document.getElementById('calcPpRc').value) || 65));
+  const topOz = Math.max(0, parseFloat(document.getElementById('calcTopCuOz').value) || 0);
+  const botOz = Math.max(0, parseFloat(document.getElementById('calcBotCuOz').value) || 0);
+  const topRc = Math.max(0, Math.min(100, parseFloat(document.getElementById('calcTopRc').value) || 0));
+  const botRc = Math.max(0, Math.min(100, parseFloat(document.getElementById('calcBotRc').value) || 0));
+
+  const topCuUm = topOz * 35.0;
+  const botCuUm = botOz * 35.0;
+  const fillTop = topCuUm * (1 - topRc / 100.0);
+  const fillBot = botCuUm * (1 - botRc / 100.0);
+  const fillLoss = fillTop + fillBot;
+  const nominalTotal = n * tPp;
+  const pressedUm = Math.max(0, nominalTotal - fillLoss);
+  const pressedMil = pressedUm / 25.4;
+  const fillRatio = nominalTotal > 0 ? (fillLoss / nominalTotal) * 100.0 : 0;
+
+  let statusHtml = '<span class="badge ok">✅ 树脂填充裕量正常</span>';
+  let advice = '压后介质厚与填胶占比处于常规安全区间。';
+  if (pressedUm < 50 || fillRatio > 38) {
+    statusHtml = '<span class="badge danger">⚠️ 缺胶 / 白斑 / 织布显露高风险</span>';
+    advice = '填铜消耗占比偏高或剩余介质厚 < 50μm，建议增加 PP 张数或改用高 RC% 规格（如 1080/106）。';
+  } else if (fillRatio < 10 && rc >= 68 && n >= 2) {
+    statusHtml = '<span class="badge warn">💡 注意板边流胶过快与厚度偏薄风险</span>';
+    advice = '相邻残铜率较高且 PP 含胶量高，压合升温/加压窗口需关注板边流胶与厚薄不均。';
+  }
+
+  lastCalcSummary = `【压合介质厚估算】${n}×PP(${tPp}μm, RC ${rc}%)，上下内层 ${topOz}oz(残铜${topRc}%) / ${botOz}oz(残铜${botRc}%) → 填铜损耗 ${fillLoss.toFixed(1)}μm，估算压后介质厚 ${pressedUm.toFixed(1)}μm (${pressedMil.toFixed(2)} mil)，填胶占比 ${fillRatio.toFixed(1)}%（${advice}）`;
+  document.getElementById('calcPressResult').innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+      <strong>估算压后介质厚度：${pressedUm.toFixed(1)} μm（${pressedMil.toFixed(2)} mil）</strong>
+      ${statusHtml}
+    </div>
+    <div class="hint">
+      标称总厚：${nominalTotal.toFixed(1)} μm ｜ 填铜消耗：${fillLoss.toFixed(1)} μm（上 ${fillTop.toFixed(1)} + 下 ${fillBot.toFixed(1)}）｜ 填胶占比：${fillRatio.toFixed(1)}%<br/>
+      ${esc(advice)}
+    </div>`;
+}
+
+function computeSymmetry() {
+  const parseNums = (raw) => String(raw || '').split(/[,，\s]+/).map(s => parseFloat(s)).filter(v => !Number.isNaN(v) && v >= 0);
+  const cu = parseNums(document.getElementById('calcSymCu').value);
+  const dk = parseNums(document.getElementById('calcSymDk').value);
+  const cuIssues = [];
+  const dkIssues = [];
+  for (let i = 0; i < Math.floor(cu.length / 2); i++) {
+    const j = cu.length - 1 - i;
+    if (Math.abs(cu[i] - cu[j]) > 0.01) cuIssues.push(`L${i + 1}(${cu[i]}oz) ≠ L${j + 1}(${cu[j]}oz)`);
+  }
+  for (let i = 0; i < Math.floor(dk.length / 2); i++) {
+    const j = dk.length - 1 - i;
+    if (Math.abs(dk[i] - dk[j]) > 5) dkIssues.push(`D${i + 1}(${dk[i]}μm) ≠ D${j + 1}(${dk[j]}μm)`);
+  }
+  const totalUm = cu.reduce((a, b) => a + b * 35.0, 0) + dk.reduce((a, b) => a + b, 0);
+  const totalMm = totalUm / 1000.0;
+  const ok = cuIssues.length === 0 && dkIssues.length === 0 && cu.length >= 2;
+
+  lastCalcSummary = `【叠构对称性检查】${cu.length}层板，估算总厚 ${totalMm.toFixed(3)}mm (${(totalUm / 25.4).toFixed(1)}mil)：${ok ? '铜厚与介质首尾完全对称' : ('存在不对称项：' + [...cuIssues, ...dkIssues].join('；'))}`;
+  document.getElementById('calcSymResult').innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+      <strong>${cu.length} 层板 · 估算总厚 ${totalMm.toFixed(3)} mm（${(totalUm / 25.4).toFixed(1)} mil）</strong>
+      <span class="badge ${ok ? 'ok' : 'danger'}">${ok ? '✅ 叠构首尾对称' : '⚠️ 存在不对称（板弯板翘风险）'}</span>
+    </div>
+    <div class="hint">
+      ${ok
+        ? '上下对称层铜厚与介质厚一致，热膨胀应力平衡良好。'
+        : ('不对称明细：' + esc([...cuIssues, ...dkIssues].join(' ； ')))}
+    </div>`;
+}
+
+document.getElementById('openCalcBtn').onclick = () => {
+  document.getElementById('calcModal').classList.add('open');
+  switchCalcTab(calcActiveTab);
+};
+document.getElementById('closeCalcBtn').onclick = () => document.getElementById('calcModal').classList.remove('open');
+document.getElementById('calcTabPress').onclick = () => switchCalcTab('press');
+document.getElementById('calcTabSym').onclick = () => switchCalcTab('sym');
+document.getElementById('calcTabMat').onclick = () => switchCalcTab('mat');
+
+document.getElementById('calcPpPreset').onchange = (e) => {
+  if (e.target.value !== 'custom') {
+    const [, th, rc] = e.target.value.split('|');
+    document.getElementById('calcPpThick').value = th;
+    document.getElementById('calcPpRc').value = rc;
+  }
+  computePressOut();
+};
+['calcPpCount','calcPpThick','calcPpRc','calcTopCuOz','calcTopRc','calcBotCuOz','calcBotRc'].forEach(id => {
+  document.getElementById(id).addEventListener('input', computePressOut);
+});
+['calcSymCu','calcSymDk'].forEach(id => {
+  document.getElementById(id).addEventListener('input', computeSymmetry);
+});
+document.querySelectorAll('.sym-preset').forEach(btn => {
+  btn.onclick = () => {
+    document.getElementById('calcSymCu').value = btn.dataset.cu;
+    document.getElementById('calcSymDk').value = btn.dataset.dk;
+    computeSymmetry();
+  };
+});
+document.getElementById('calcMatSearchBtn').onclick = async () => {
+  const mat = document.getElementById('calcMatInput').value.trim();
+  if (!mat) { showToast('请输入板材型号', 'error'); return; }
+  const box = document.getElementById('calcMatResults');
+  box.innerHTML = '<span class="spinner"></span>正在检索本机只读 Catalog…';
+  try {
+    const data = await api('/api/search?' + new URLSearchParams({ q: `${mat} 压合 温度 压力 升温`, limit: '8' }).toString());
+    const hits = data.results || [];
+    if (!hits.length) {
+      box.innerHTML = `<div class="hint">库内暂未匹配到「${esc(mat)}」的压合参数记录。</div>`;
+      return;
+    }
+    lastCalcSummary = `【历史板材压合参考】检索「${mat}」命中 ${hits.length} 篇记录（首选：${hits[0].title || hits[0].doc_id}）`;
+    box.innerHTML = hits.map(it => `<div class="note-item" style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+      <div style="min-width:0;">
+        <div style="font-weight:600;font-size:12px;">${esc(it.title || it.doc_id)}</div>
+        <div class="hint" style="margin-top:3px;">${esc((it.snippet || it.summary || '').slice(0, 140))}</div>
+      </div>
+      <button type="button" class="btn sm calc-open-doc" data-doc="${esc(it.doc_id)}" style="flex-shrink:0;">📖 原文</button>
+    </div>`).join('');
+    box.querySelectorAll('.calc-open-doc').forEach(b => {
+      b.onclick = () => {
+        document.getElementById('calcModal').classList.remove('open');
+        openDocumentReader(b.dataset.doc);
+      };
+    });
+  } catch (err) {
+    box.innerHTML = `<div style="color:var(--danger);">检索失败：${esc(err.message)}</div>`;
+  }
+};
+document.getElementById('calcToNoteBtn').onclick = async () => {
+  if (!lastCalcSummary) return;
+  try {
+    let cid = state.activeCaseId;
+    if (!cid) {
+      cid = newCaseId();
+      await api('/api/cases', { method: 'POST', body: JSON.stringify({ case_id: cid, title: '压合叠构计算记录' }) });
+      await selectCase(cid);
+    }
+    await api(`/api/cases/${encodeURIComponent(cid)}/notes`, { method: 'POST', body: JSON.stringify({ text: lastCalcSummary }) });
+    state.activeCase = await api('/api/cases/' + encodeURIComponent(cid));
+    renderInspector();
+    showToast('计算结果已写入当前病例备注', 'ok');
+  } catch (e) {
+    showToast('写入失败：' + e.message, 'error');
+  }
+};
+document.getElementById('calcToChatBtn').onclick = () => {
+  if (!lastCalcSummary) return;
+  document.getElementById('calcModal').classList.remove('open');
+  switchView('chat');
+  const inp = document.getElementById('questionInput');
+  inp.value = `${lastCalcSummary}\n请结合以上叠构/填胶估算结果分析潜在压合异常风险与排查方向：`;
+  autoResizeInput();
+  inp.focus();
+};
 document.getElementById('refreshCasesBtn').onclick = async () => { await loadCases(); showToast('病例列表已刷新'); };
 document.getElementById('clearHistoryBtn').onclick = async () => {
   if (state.activeCaseId) {

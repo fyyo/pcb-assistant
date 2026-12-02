@@ -294,6 +294,46 @@ class WebWorkbenchTests(SyntheticCatalogTestCase):
                     self.assertIn("batch_stackup.csv", html_8d)
                     self.assertIn("@media print", html_8d)
 
+                # 4b. D4 6M Fishbone + 5-Why auto-draft, save, and 8D report rendering
+                status, drafted_rca = _http_json(
+                    base + "/api/cases/CASE_CURR_02/rca",
+                    method="POST",
+                    body={"auto_draft": True},
+                )
+                self.assertEqual(status, 200)
+                self.assertIn("fishbone", drafted_rca)
+                self.assertEqual(len(drafted_rca["five_whys"]), 5)
+
+                status, saved_rca = _http_json(
+                    base + "/api/cases/CASE_CURR_02/rca",
+                    method="POST",
+                    body={
+                        "problem": "8层板 IT-180A 板边白斑",
+                        "fishbone": {
+                            "material": ["1080 PP 流胶偏快"],
+                            "method": ["升温速率偏高"],
+                            "machine": [],
+                            "environment": [],
+                            "measurement": ["切片确认板边树脂饥饿"],
+                            "man": [],
+                        },
+                        "five_whys": ["板边出现白斑", "板边树脂填充不足", "压合升温过快导致板边过度流胶"],
+                        "root_cause": "板边升温速率偏高导致流胶过快引发局部树脂饥饿",
+                    },
+                )
+                self.assertEqual(status, 200)
+                self.assertEqual(saved_rca["root_cause"], "板边升温速率偏高导致流胶过快引发局部树脂饥饿")
+
+                with urlopen(base + "/api/cases/CASE_CURR_02/report.html", timeout=10) as resp:
+                    html_8d_rca = resp.read().decode("utf-8")
+                    self.assertIn("D4 根因分析", html_8d_rca)
+                    self.assertIn("1080 PP 流胶偏快", html_8d_rca)
+                    self.assertIn("板边升温速率偏高导致流胶过快引发局部树脂饥饿", html_8d_rca)
+                with urlopen(base + "/api/cases/CASE_CURR_02/report", timeout=10) as resp:
+                    md_rca = resp.read().decode("utf-8")
+                    self.assertIn("## D4 根因分析", md_rca)
+                    self.assertIn("Why 1", md_rca)
+
                 del_req = Request(base + f"/api/cases/CASE_CURR_02/files/{fid}", method="DELETE")
                 with urlopen(del_req, timeout=10) as resp:
                     self.assertEqual(resp.status, 200)
