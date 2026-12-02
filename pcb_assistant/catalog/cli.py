@@ -856,6 +856,8 @@ def main() -> int:
                             help="Initial active profile inside .private/agent_profile.json")
     web_parser.add_argument("--toolset", choices=("single", "agent"), default="agent")
     web_parser.add_argument("--api-token", default=None)
+    web_parser.add_argument("--lan", action="store_true",
+                            help="Enable shop-floor LAN/mobile access (0.0.0.0 + persistent token + keep-alive)")
     web_parser.add_argument("--open", action="store_true", dest="open_browser",
                             help="Open the workbench in the default browser")
     web_parser.add_argument("--desktop", action="store_true",
@@ -1078,6 +1080,8 @@ def main() -> int:
                 web_argv.extend(["--profile", args.profile])
             if args.api_token:
                 web_argv.extend(["--api-token", args.api_token])
+            if args.lan:
+                web_argv.append("--lan")
             if args.open_browser:
                 web_argv.append("--open")
             if args.desktop:

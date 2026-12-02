@@ -415,6 +415,31 @@ class WebWorkbenchTests(SyntheticCatalogTestCase):
                 )
                 self.assertEqual(status, 200)
                 self.assertEqual(health["status"], "ok")
+
+                # PWA manifest & icon are publicly readable for Add-to-Home-Screen before login
+                with urlopen(base + "/manifest.webmanifest", timeout=10) as resp:
+                    self.assertEqual(resp.status, 200)
+                    manifest = json.loads(resp.read().decode("utf-8"))
+                    self.assertEqual(manifest["display"], "standalone")
+                with urlopen(base + "/icon.svg", timeout=10) as resp:
+                    self.assertEqual(resp.status, 200)
+                    self.assertIn("<svg", resp.read().decode("utf-8"))
+
+                # /api/mobile-info reports LAN status & requires auth when token is set
+                status, mob = _http_json(
+                    base + "/api/mobile-info",
+                    headers={"Authorization": "Bearer secret-bearer-token"},
+                )
+                self.assertEqual(status, 200)
+                self.assertFalse(mob["lan_enabled"])
+                self.assertTrue(mob["requires_token"])
+
+                # Persistent LAN token helper creates & reuses token cleanly
+                tok_file = Path(tmp) / "lan_token.txt"
+                t1 = web_workbench._load_or_create_lan_token(tok_file)
+                t2 = web_workbench._load_or_create_lan_token(tok_file)
+                self.assertEqual(t1, t2)
+                self.assertGreaterEqual(len(t1), 8)
             finally:
                 server.shutdown()
                 server.server_close()

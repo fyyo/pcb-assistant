@@ -5,7 +5,13 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#2563eb" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="default" />
+<meta name="apple-mobile-web-app-title" content="压合助手" />
+<link rel="manifest" href="/manifest.webmanifest" />
+<link rel="icon" href="/icon.svg" type="image/svg+xml" />
 <title>PCB 压合排查工作台</title>
 <style>
   :root {
@@ -276,9 +282,45 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
   .toast.ok { background: #15803d; }
   .toast.error { background: #b91c1c; }
   @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
-  @media (max-width: 1120px) {
+  .mobile-nav {
+    display: none;
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
+    background: var(--panel); border-top: 1px solid var(--border);
+    padding: 6px 4px calc(6px + env(safe-area-inset-bottom, 0px)) 4px;
+    grid-template-columns: repeat(4, 1fr); gap: 4px;
+  }
+  .mobile-nav button {
+    border: none; background: transparent; color: var(--muted);
+    font-size: 11.5px; font-weight: 600; padding: 6px 4px; border-radius: 8px;
+    display: flex; flex-direction: column; align-items: center; gap: 2px; cursor: pointer;
+  }
+  .mobile-nav button.active { color: var(--accent); background: var(--accent-soft); }
+  .shop-chips {
+    max-width: 840px; margin: 0 auto 6px auto; display: flex; gap: 5px;
+    overflow-x: auto; padding-bottom: 2px; scrollbar-width: none;
+  }
+  .shop-chips::-webkit-scrollbar { display: none; }
+  .shop-chip {
+    flex-shrink: 0; border: 1px solid var(--border); background: var(--panel-alt);
+    color: var(--text); border-radius: 999px; padding: 3px 10px; font-size: 11.5px; cursor: pointer;
+  }
+  .shop-chip:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+  @media (max-width: 1120px) and (min-width: 901px) {
     .app { grid-template-columns: 220px 1fr; }
     .inspector { display: none; }
+  }
+  @media (max-width: 900px) {
+    .app { display: block; height: calc(100vh - 58px - env(safe-area-inset-bottom, 0px)); }
+    .sidebar, .main, .inspector { display: none; height: 100%; width: 100%; border: none; }
+    .app[data-mobile-pane="chat"] .main { display: flex; }
+    .app[data-mobile-pane="search"] .main { display: flex; }
+    .app[data-mobile-pane="inspector"] .inspector { display: flex; }
+    .app[data-mobile-pane="cases"] .sidebar { display: flex; }
+    .mobile-nav { display: grid; }
+    .topbar { padding: 8px 10px; }
+    .chat-scroll, .search-pane { padding: 12px 12px; }
+    .composer { padding: 8px 10px; }
+    #toggleInspectorBtn { display: none; }
   }
 </style>
 </head>
@@ -292,7 +334,7 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
 </div>
 <div class="toast-wrap" id="toastWrap"></div>
 
-<div class="app" id="appRoot">
+<div class="app" id="appRoot" data-mobile-pane="chat">
   <aside class="sidebar">
     <div class="brand">
       <h1><span>PCB 压合排查工作台</span><span class="badge">2.0</span></h1>
@@ -308,9 +350,10 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
     <div class="case-list" id="caseList"></div>
     <div class="side-footer">
       <button class="btn" id="openSettingsBtn">⚙ 模型渠道与脱敏配置</button>
-      <div style="display:flex; gap:6px;">
+      <div style="display:flex; gap:5px;">
         <button class="btn sm" style="flex:1;" id="openDoctorBtn">🩺 自检</button>
         <button class="btn sm" style="flex:1;" id="openMcpInfoBtn">🔌 MCP</button>
+        <button class="btn sm" style="flex:1;" id="openMobileBtn" title="查看车间手机端局域网接入地址">📱 手机</button>
         <button class="btn sm" style="flex:1;" id="createShortcutBtn" title="在桌面生成无黑框快捷方式">🖥 图标</button>
       </div>
       <label style="display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted);cursor:pointer;padding:2px 2px;" title="勾选后关闭窗口仍保持本机 HTTP / MCP 端点在线">
@@ -366,11 +409,21 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
 
     <footer class="composer" id="composerBar">
       <div id="caseFilesBar" style="max-width:840px;margin:0 auto 7px auto;display:none;flex-wrap:wrap;gap:6px;align-items:center;"></div>
+      <div class="shop-chips" id="shopChips">
+        <button type="button" class="shop-chip" data-insert="压合后板边出现白斑，">+ 板边白斑</button>
+        <button type="button" class="shop-chip" data-insert="压合后出现分层起泡，">+ 分层起泡</button>
+        <button type="button" class="shop-chip" data-insert="真空曲线正常，">+ 真空正常</button>
+        <button type="button" class="shop-chip" data-insert="局部缺胶流胶异常，">+ 缺胶/流胶</button>
+        <button type="button" class="shop-chip" data-insert="板件翘曲超标，">+ 翘曲变形</button>
+        <button type="button" class="shop-chip" data-insert="怎么排查？">+ 怎么排查？</button>
+      </div>
       <div class="composer-inner">
         <input type="file" id="caseFileInput" style="display:none;" accept=".xlsx,.xlsm,.xls,.pdf,.docx,.pptx,.csv,.txt,.md,.png,.jpg,.jpeg" />
-        <button class="btn" id="uploadFileBtn" style="height:44px;" title="点击或直接拖拽 Excel/PDF/规格书到窗口">📎 附件</button>
-        <textarea id="questionInput" rows="1" placeholder="描述压合异常、粘贴参数，或直接把叠构表/PDF 拖入窗口（Enter 发送，Shift+Enter 换行）…"></textarea>
-        <button class="btn primary" id="sendBtn" style="height:44px; padding:0 18px;">发送</button>
+        <input type="file" id="cameraSnapInput" style="display:none;" accept="image/*" capture="environment" />
+        <button class="btn" id="cameraSnapBtn" style="height:44px;padding:0 10px;" title="车间手机拍照直传（压机屏/叠构单/板面异常）">📷</button>
+        <button class="btn" id="uploadFileBtn" style="height:44px;padding:0 10px;" title="点击或直接拖拽 Excel/PDF/规格书到窗口">📎</button>
+        <textarea id="questionInput" rows="1" placeholder="描述压合异常、点上方快捷标签，或拍照/拖入文件…"></textarea>
+        <button class="btn primary" id="sendBtn" style="height:44px; padding:0 16px;">发送</button>
       </div>
     </footer>
   </main>
@@ -384,6 +437,39 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
     </div>
     <div class="insp-body" id="inspectorBody"></div>
   </aside>
+</div>
+
+<!-- Mobile Bottom Navigation -->
+<nav class="mobile-nav" id="mobileNav">
+  <button type="button" class="active" data-mpane="chat"><span>💬</span><span>排查</span></button>
+  <button type="button" data-mpane="inspector"><span>📋</span><span>SOP/原文</span></button>
+  <button type="button" data-mpane="search"><span>🔍</span><span>直查</span></button>
+  <button type="button" data-mpane="cases"><span>📁</span><span>病例</span></button>
+</nav>
+
+<!-- Mobile Pairing Modal -->
+<div class="modal-mask" id="mobileModal">
+  <div class="modal">
+    <h3>📱 车间手机 / 平板 PWA 接入</h3>
+    <div id="mobileInfoBody" class="hint" style="margin-bottom:12px;">正在检测局域网地址…</div>
+    <div class="modal-foot">
+      <button class="btn primary" type="button" id="closeMobileBtn">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- LAN Token Auth Modal -->
+<div class="modal-mask" id="authModal">
+  <div class="modal" style="width:420px;">
+    <h3>🔐 车间移动端安全口令验证</h3>
+    <div class="hint" style="margin-bottom:12px;">当前工作台已开启局域网口令保护，请输入电脑端生成的访问口令（仅保存在本机浏览器）：</div>
+    <div class="field">
+      <input type="password" id="authTokenInput" placeholder="输入访问口令" autocomplete="off" />
+    </div>
+    <div class="modal-foot">
+      <button class="btn primary" type="button" id="saveAuthTokenBtn">登录并连接</button>
+    </div>
+  </div>
 </div>
 
 <!-- Settings Modal -->
@@ -644,11 +730,40 @@ function renderMarkdown(text) {
   return '<div class="md">' + html + '</div>';
 }
 
+// Capture one-click #token=... from mobile pairing URL fragment without leaking to server logs
+(function captureFragmentToken() {
+  if (window.location.hash && window.location.hash.startsWith('#token=')) {
+    const tok = decodeURIComponent(window.location.hash.slice(7)).trim();
+    if (tok) {
+      localStorage.setItem('pcb_wb_token', tok);
+      history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
+  }
+})();
+
+function authHeaders() {
+  const tok = (localStorage.getItem('pcb_wb_token') || '').trim();
+  return tok ? { 'Authorization': 'Bearer ' + tok } : {};
+}
+
+function setMobilePane(pane) {
+  document.getElementById('appRoot').setAttribute('data-mobile-pane', pane);
+  document.querySelectorAll('#mobileNav button').forEach(b => {
+    b.className = b.dataset.mpane === pane ? 'active' : '';
+  });
+  if (pane === 'search') switchView('search');
+  else if (pane === 'chat') switchView('chat');
+}
+
 async function api(path, opts = {}) {
   const res = await fetch(path, {
-    headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+    headers: { 'Content-Type': 'application/json', ...authHeaders(), ...(opts.headers || {}) },
     ...opts,
   });
+  if (res.status === 401) {
+    document.getElementById('authModal').classList.add('open');
+    throw new Error('需要输入车间访问口令');
+  }
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
   return data;
@@ -697,6 +812,7 @@ function switchView(view) {
 async function openDocumentReader(docId) {
   if (!docId) return;
   document.getElementById('appRoot').classList.remove('inspector-collapsed');
+  if (window.innerWidth <= 900) setMobilePane('inspector');
   state.activeTab = 'reader';
   state.readerLoading = true;
   renderInspector();
@@ -950,6 +1066,7 @@ function renderChat() {
     a.querySelectorAll('.cite-pill').forEach(pill => {
       pill.onclick = () => {
         document.getElementById('appRoot').classList.remove('inspector-collapsed');
+        if (window.innerWidth <= 900) setMobilePane('inspector');
         state.lastCitations = turn.citations || state.lastCitations;
         state.activeTab = 'citations';
         state.highlightedCite = pill.dataset.cite;
@@ -1226,10 +1343,14 @@ async function sendQuestion() {
   try {
     const res = await fetch('/api/answer/stream', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
       body: JSON.stringify(payload),
       signal: state.abortCtrl.signal,
     });
+    if (res.status === 401) {
+      document.getElementById('authModal').classList.add('open');
+      throw new Error('需要输入车间访问口令');
+    }
     if (!res.ok) {
       const errJson = await res.json().catch(() => ({}));
       throw new Error(errJson.error || ('HTTP ' + res.status));
@@ -1596,12 +1717,77 @@ document.getElementById('clearHistoryBtn').onclick = async () => {
 };
 document.getElementById('exportReportBtn').onclick = () => {
   if (!state.activeCaseId) return;
-  window.location.href = `/api/cases/${encodeURIComponent(state.activeCaseId)}/report`;
+  const tok = (localStorage.getItem('pcb_wb_token') || '').trim();
+  const qs = tok ? ('?token=' + encodeURIComponent(tok)) : '';
+  window.location.href = `/api/cases/${encodeURIComponent(state.activeCaseId)}/report${qs}`;
 };
 document.getElementById('print8dBtn').onclick = () => {
   if (!state.activeCaseId) return;
-  window.open(`/api/cases/${encodeURIComponent(state.activeCaseId)}/report.html`, '_blank');
+  const tok = (localStorage.getItem('pcb_wb_token') || '').trim();
+  const qs = tok ? ('?token=' + encodeURIComponent(tok)) : '';
+  window.open(`/api/cases/${encodeURIComponent(state.activeCaseId)}/report.html${qs}`, '_blank');
 };
+document.getElementById('cameraSnapBtn').onclick = () => document.getElementById('cameraSnapInput').click();
+document.getElementById('cameraSnapInput').onchange = async (e) => {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if (file) await uploadCaseFile(file);
+};
+document.querySelectorAll('#shopChips .shop-chip').forEach(btn => {
+  btn.onclick = () => {
+    const inp = document.getElementById('questionInput');
+    inp.value = (inp.value ? inp.value + '' : '') + btn.dataset.insert;
+    autoResizeInput();
+    inp.focus();
+  };
+});
+document.querySelectorAll('#mobileNav button').forEach(btn => {
+  btn.onclick = () => setMobilePane(btn.dataset.mpane);
+});
+document.getElementById('saveAuthTokenBtn').onclick = async () => {
+  const tok = document.getElementById('authTokenInput').value.trim();
+  if (!tok) { showToast('请输入访问口令', 'error'); return; }
+  localStorage.setItem('pcb_wb_token', tok);
+  document.getElementById('authModal').classList.remove('open');
+  await loadHealthAndProfile();
+  await loadCases();
+  showToast('口令验证成功', 'ok');
+};
+document.getElementById('openMobileBtn').onclick = async () => {
+  document.getElementById('mobileModal').classList.add('open');
+  const box = document.getElementById('mobileInfoBody');
+  box.textContent = '正在检测本机局域网地址…';
+  try {
+    const info = await api('/api/mobile-info');
+    if (!info.lan_enabled) {
+      box.innerHTML = `<div class="note-item" style="border-color:#f59e0b;background:var(--warn-bg);color:var(--warn);">
+        当前服务仅监听本机 <code>127.0.0.1</code>（最安全，但手机暂不可连）。<br/>
+        如需车间手机通过厂区 Wi-Fi / Tailscale 访问，请双击运行：<br/>
+        <code>${esc(info.enable_command)}</code>
+      </div>
+      <div class="hint" style="margin-top:8px;">开启后会自动生成安全访问口令并保持后台常驻；手机浏览器打开下方地址后点「添加到主屏幕」即可像原生 App 一样使用，并支持后置摄像头拍压机屏 OCR。</div>`;
+      return;
+    }
+    const urls = info.pairing_urls || info.lan_urls || [];
+    box.innerHTML = `<div class="note-item" style="background:var(--ok-bg);color:var(--ok);border-color:#bbf7d0;">
+      ✅ 局域网安全接入已开启（口令前缀：<code>${esc(info.token_hint || '已启用')}</code>）
+    </div>
+    <div style="margin:8px 0 4px 0;font-weight:600;color:var(--text);">在车间手机浏览器中打开以下免输口令配对链接（建议随后「添加到主屏幕」）：</div>
+    ${urls.map(u => `<div class="trace-box" style="display:flex;justify-content:space-between;align-items:center;gap:8px;word-break:break-all;">
+      <span>${esc(u)}</span>
+      <button type="button" class="btn sm copy-mob-url" data-url="${esc(u)}">复制</button>
+    </div>`).join('') || '<div class="hint">未检测到非回环 IPv4 地址，请确认电脑已连入厂区 Wi-Fi 或 Tailscale。</div>'}`;
+    box.querySelectorAll('.copy-mob-url').forEach(b => {
+      b.onclick = async () => {
+        await navigator.clipboard.writeText(b.dataset.url);
+        showToast('已复制手机配对链接', 'ok');
+      };
+    });
+  } catch (e) {
+    box.innerHTML = `<div style="color:var(--danger);">检测失败：${esc(e.message)}</div>`;
+  }
+};
+document.getElementById('closeMobileBtn').onclick = () => document.getElementById('mobileModal').classList.remove('open');
 document.getElementById('uploadFileBtn').onclick = () => document.getElementById('caseFileInput').click();
 document.getElementById('caseFileInput').onchange = async (e) => {
   const file = e.target.files && e.target.files[0];
@@ -1882,7 +2068,7 @@ window.addEventListener('keydown', (e) => {
 function sendHeartbeat() {
   fetch('/api/heartbeat', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: '{}',
   }).catch(() => {});
 }

@@ -17,7 +17,9 @@ import os
 from pathlib import Path
 import queue
 import re
+import secrets
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -48,6 +50,77 @@ _CASE_FILE_PATH_RE = re.compile(
     r"^/api/cases/([A-Za-z0-9][A-Za-z0-9_-]{0,63})/files/(FILE_[0-9a-f]{16})$"
 )
 _DOC_PATH_RE = re.compile(r"^/api/documents/((?:MAIL|CASE|KNOWLEDGE|ATTACHMENT|PUBLIC)_[0-9a-f]{24,32})$")
+
+PWA_MANIFEST = {
+    "name": "PCB 压合排查工作台",
+    "short_name": "压合助手",
+    "start_url": "/",
+    "display": "standalone",
+    "background_color": "#f4f6f9",
+    "theme_color": "#2563eb",
+    "icons": [
+        {
+            "src": "/icon.svg",
+            "sizes": "any",
+            "type": "image/svg+xml",
+            "purpose": "any maskable",
+        }
+    ],
+}
+
+PWA_ICON_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">'
+    '<rect width="128" height="128" rx="26" fill="#2563eb"/>'
+    '<path d="M26 42h30v14h16M26 86h22v-18h24M102 42H78M102 86H84" '
+    'stroke="#bfdbfe" stroke-width="6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>'
+    '<circle cx="26" cy="42" r="6" fill="#fff"/><circle cx="26" cy="86" r="6" fill="#fff"/>'
+    '<circle cx="102" cy="42" r="6" fill="#fff"/><circle cx="102" cy="86" r="6" fill="#fff"/>'
+    '<circle cx="66" cy="64" r="18" fill="#1d4ed8" stroke="#fff" stroke-width="6"/>'
+    '<path d="M79 77l14 14" stroke="#fff" stroke-width="7" stroke-linecap="round"/>'
+    '</svg>'
+)
+
+
+def _load_or_create_lan_token(token_path: Path | None = None) -> str:
+    """Return a persistent local LAN access token stored under .private/."""
+    target = Path(token_path) if token_path is not None else (ROOT / ".private" / "lan_access_token.txt")
+    if target.is_file():
+        try:
+            existing = target.read_text(encoding="utf-8").strip()
+            if len(existing) >= 8:
+                return existing
+        except OSError:
+            pass
+    token = secrets.token_urlsafe(12)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(token + "\n", encoding="utf-8")
+    try:
+        target.chmod(0o600)
+    except OSError:
+        pass
+    return token
+
+
+def _detect_local_ipv4_addresses() -> list[str]:
+    """Discover non-loopback LAN / Tailscale IPv4 addresses without sending packets."""
+    ips: list[str] = []
+    for probe_target in (("10.255.255.255", 1), ("192.168.1.1", 80), ("8.8.8.8", 80)):
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.connect(probe_target)
+                ip = s.getsockname()[0]
+                if ip and not ip.startswith("127.") and ip not in ips:
+                    ips.append(ip)
+        except OSError:
+            continue
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if ip and not ip.startswith("127.") and not ip.startswith("169.254.") and ip not in ips:
+                ips.append(ip)
+    except OSError:
+        pass
+    return ips
 
 
 def _safe_profile_view(
@@ -495,7 +568,13 @@ def create_server(
             if not state.api_token:
                 return True
             header = self.headers.get("Authorization", "")
-            return header == f"Bearer {state.api_token}"
+            if header == f"Bearer {state.api_token}":
+                return True
+            parsed = urlsplit(self.path)
+            if parsed.path.endswith(("/report", "/report.html")):
+                tok = (parse_qs(parsed.query).get("token") or [""])[0]
+                return bool(tok and tok == state.api_token)
+            return False
 
         def _read_json(self, *, max_bytes: int = MAX_REQUEST_BODY_BYTES) -> dict:
             raw_len = self.headers.get("Content-Length")
@@ -548,6 +627,20 @@ def create_server(
                     HTTPStatus.OK,
                     "text/html; charset=utf-8",
                     WORKBENCH_HTML.encode("utf-8"),
+                )
+                return
+            if path == "/manifest.webmanifest":
+                self._send_bytes(
+                    HTTPStatus.OK,
+                    "application/manifest+json; charset=utf-8",
+                    json.dumps(PWA_MANIFEST, ensure_ascii=False).encode("utf-8"),
+                )
+                return
+            if path == "/icon.svg":
+                self._send_bytes(
+                    HTTPStatus.OK,
+                    "image/svg+xml; charset=utf-8",
+                    PWA_ICON_SVG.encode("utf-8"),
                 )
                 return
             if not self._authorized():
@@ -667,6 +760,31 @@ def create_server(
                         },
                         "sidecar_vectors": catalog_vectors.sidecar_status(state.catalog_directory),
                         "delta_overlay": catalog_delta.delta_status(state.catalog_directory),
+                    })
+                    return
+                if path == "/api/mobile-info":
+                    bound_host, bound_port = self.server.server_address[:2]
+                    lan_enabled = bound_host not in LOOPBACK_HOSTS
+                    ips = _detect_local_ipv4_addresses()
+                    lan_urls = [f"http://{ip}:{bound_port}/" for ip in ips]
+                    pairing_urls = (
+                        [f"{u}#token={state.api_token}" for u in lan_urls]
+                        if (lan_enabled and state.api_token)
+                        else lan_urls
+                    )
+                    self._send_json(HTTPStatus.OK, {
+                        "lan_enabled": lan_enabled,
+                        "bound_host": bound_host,
+                        "port": bound_port,
+                        "requires_token": bool(state.api_token),
+                        "token_hint": (state.api_token[:4] + "…" + state.api_token[-2:])
+                        if (state.api_token and len(state.api_token) >= 8)
+                        else None,
+                        "lan_ips": ips,
+                        "lan_urls": lan_urls,
+                        "pairing_urls": pairing_urls,
+                        "tailscale_ips": [ip for ip in ips if ip.startswith("100.")],
+                        "enable_command": "start_workbench.bat --lan",
                     })
                     return
                 if path == "/api/cases":
@@ -1020,6 +1138,7 @@ def main(argv=None) -> int:
     parser.add_argument("--profile", default=None, help="启动时切换激活的命名模型渠道")
     parser.add_argument("--toolset", choices=("single", "agent"), default="agent")
     parser.add_argument("--api-token", default=None, help="非本机地址监听时必须提供 Bearer Token")
+    parser.add_argument("--lan", action="store_true", help="开启车间局域网手机安全接入（自动绑定 0.0.0.0 + 自动生成口令 + 后台常驻）")
     parser.add_argument("--open", action="store_true", dest="open_browser", help="启动后打开浏览器")
     parser.add_argument("--desktop", action="store_true", help="使用独立无地址栏桌面应用窗口打开")
     parser.add_argument("--auto-exit-on-close", action="store_true", help="关闭全部工作台窗口后自动优雅退出后台服务")
@@ -1049,6 +1168,13 @@ def main(argv=None) -> int:
         env_cat = env.get("PCB_CATALOG", "").strip()
         catalog_dir = Path(env_cat) if env_cat else DEFAULT_CATALOG
     host = (args.host or env.get("PCB_WEB_HOST") or DEFAULT_HOST).strip()
+    api_token = args.api_token
+    keep_alive_flag = args.keep_alive
+    if args.lan:
+        host = "0.0.0.0"
+        keep_alive_flag = True
+        if not (api_token or os.environ.get("PCB_WEB_API_TOKEN", "").strip()):
+            api_token = _load_or_create_lan_token()
     if args.port is not None:
         preferred_port = int(args.port)
     else:
@@ -1083,7 +1209,7 @@ def main(argv=None) -> int:
             open_workbench_window(url, desktop_mode=args.desktop)
         return 0
 
-    auto_exit = bool(args.auto_exit_on_close and not args.keep_alive)
+    auto_exit = bool(args.auto_exit_on_close and not keep_alive_flag)
     try:
         phase6_mcp._check_catalog(catalog_dir)
         candidates = (
@@ -1102,7 +1228,7 @@ def main(argv=None) -> int:
                     cases_dir=args.cases_dir,
                     profile_path=args.agent_config,
                     toolset=args.toolset,
-                    api_token=args.api_token,
+                    api_token=api_token,
                     auto_exit_on_close=auto_exit,
                 )
                 break

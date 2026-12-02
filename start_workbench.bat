@@ -59,6 +59,13 @@ if /I "%~1"=="--restart" (
     exit /b %ERRORLEVEL%
 )
 
+if /I "%~1"=="--lan" (
+    echo 正在开启车间局域网手机接入模式（自动生成访问口令并保持后台常驻）...
+    %PY% -X utf8 -B knowledge_catalog.py web --lan --desktop --auto-port
+    if errorlevel 1 pause
+    exit /b %ERRORLEVEL%
+)
+
 if /I "%~1"=="--keep-alive" (
     %PY% -X utf8 -B knowledge_catalog.py web --desktop --reuse-running --auto-port --keep-alive
     if errorlevel 1 pause
