@@ -656,6 +656,19 @@ def create_server(
                     recent = pilot_feedback.list_feedback(root=state.feedback_root, status="all", limit=15)
                     self._send_json(HTTPStatus.OK, {"summary": summary, "items": recent.get("items", [])})
                     return
+                if path == "/api/storage-status":
+                    import pcb_assistant.catalog.delta as catalog_delta
+                    import pcb_assistant.catalog.vectors as catalog_vectors
+                    base_db = state.catalog_directory / "catalog.sqlite3"
+                    self._send_json(HTTPStatus.OK, {
+                        "base_catalog": {
+                            "catalog_version": phase6_mcp.catalog_version(state.catalog_directory),
+                            "bytes": base_db.stat().st_size if base_db.is_file() else 0,
+                        },
+                        "sidecar_vectors": catalog_vectors.sidecar_status(state.catalog_directory),
+                        "delta_overlay": catalog_delta.delta_status(state.catalog_directory),
+                    })
+                    return
                 if path == "/api/cases":
                     self._send_json(HTTPStatus.OK, {"cases": state.workspace.list_cases()})
                     return
@@ -729,7 +742,10 @@ def create_server(
                 self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
                 return
             try:
-                is_upload = bool(_CASE_PATH_RE.fullmatch(path) and path.endswith("/files"))
+                is_upload = bool(
+                    (_CASE_PATH_RE.fullmatch(path) and path.endswith("/files"))
+                    or path == "/api/delta/import"
+                )
                 body = self._read_json(
                     max_bytes=MAX_UPLOAD_BODY_BYTES if is_upload else MAX_REQUEST_BODY_BYTES
                 )
@@ -768,6 +784,36 @@ def create_server(
                     if state.keep_alive:
                         state.client_left_at = None
                     self._send_json(HTTPStatus.OK, {"status": "ok", "keep_alive": state.keep_alive})
+                    return
+                if path == "/api/delta/import":
+                    import pcb_assistant.catalog.delta as catalog_delta
+                    filename = str(body.get("filename") or "").strip()
+                    raw_b64 = body.get("content_base64")
+                    if not filename or not isinstance(raw_b64, str) or not raw_b64.strip():
+                        raise CatalogError("invalid_delta_payload")
+                    try:
+                        raw_bytes = base64.b64decode(raw_b64, validate=True)
+                    except (ValueError, TypeError) as exc:
+                        raise CatalogError("invalid_delta_base64") from exc
+                    receipt = catalog_delta.delta_ingest_bytes(
+                        state.catalog_directory,
+                        filename,
+                        raw_bytes,
+                        title=body.get("title"),
+                        doc_type=str(body.get("doc_type") or "KNOWLEDGE"),
+                    )
+                    self._send_json(HTTPStatus.OK, receipt)
+                    return
+                if path == "/api/vectors/build":
+                    import pcb_assistant.catalog.vectors as catalog_vectors
+                    backend = str(body.get("backend") or "local_semantic_hash")
+                    limit = body.get("limit")
+                    receipt = catalog_vectors.build_sidecar_index(
+                        state.catalog_directory,
+                        backend=backend,
+                        limit=int(limit) if isinstance(limit, int) and limit > 0 else None,
+                    )
+                    self._send_json(HTTPStatus.OK, receipt)
                     return
                 if path == "/api/feedback":
                     turn_payload = body.get("turn")

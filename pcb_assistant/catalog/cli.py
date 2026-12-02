@@ -352,8 +352,87 @@ def search(directory: Path, query: str = "", *, doc_type=None, source_type=None,
             entry["tags"] = [dict(tag) for tag in connection.execute("""SELECT DISTINCT t.tag_id,t.label
                 FROM document_tags dt JOIN tags t USING(tag_id) WHERE dt.doc_id=? ORDER BY t.tag_id""", (row["doc_id"],))]
             results.append(entry)
-    return {"total": total, "limit": limit, "offset": offset, "deduplicated": deduplicate,
-            "match_terms": match_terms, "filters": scope["filters"], "results": results}
+
+    hybrid_reranked = False
+    if query.strip() and query_mode == "fulltext" and offset == 0:
+        import pcb_assistant.catalog.vectors as catalog_vectors
+
+        if catalog_vectors.sidecar_path(directory).is_file():
+            sem_hits = catalog_vectors.semantic_search(
+                directory, query, limit=max(limit * 2, 20)
+            )
+            if sem_hits:
+                hybrid_reranked = True
+                by_id = {item["doc_id"]: item for item in results}
+                missing_ids = [doc_id for doc_id, _sim in sem_hits if doc_id not in by_id]
+                if missing_ids:
+                    placeholders = ",".join("?" for _ in missing_ids)
+                    conds = [f"d.doc_id IN ({placeholders})"]
+                    extra_params: list = list(missing_ids)
+                    if doc_type:
+                        conds.append("d.type=?")
+                        extra_params.append(doc_type)
+                    if source_type:
+                        conds.append("d.source_type=?")
+                        extra_params.append(source_type)
+                    if source_version is not None:
+                        conds.append("d.source_version=?")
+                        extra_params.append(source_version)
+                    if content_status is not None:
+                        conds.append("d.content_status=?")
+                        extra_params.append(content_status)
+                    with closing(connect_readonly(directory)) as conn2:
+                        extra_sql = f"""
+                            SELECT d.doc_id,d.type,d.source_type,d.title,d.source_version,d.source_path,
+                                   d.locator_json,d.evidence_status,d.independently_verified,d.content_status,
+                                   d.format,d.extraction_method,d.duplicate_group_id,1 AS matching_duplicates,
+                                   0.0 AS score,COALESCE(c.normalized_text,c.original_text) AS search_text
+                            FROM documents d JOIN contents c USING(content_id)
+                            WHERE {' AND '.join(conds)}
+                        """
+                        for row in conn2.execute(extra_sql, extra_params):
+                            entry = dict(row)
+                            entry["preview"] = _context_preview(entry.pop("search_text"), match_terms)
+                            entry["locator"] = json.loads(entry.pop("locator_json"))
+                            entry["independently_verified"] = bool(entry["independently_verified"])
+                            entry["tags"] = [dict(tag) for tag in conn2.execute(
+                                "SELECT DISTINCT t.tag_id,t.label FROM document_tags dt JOIN tags t USING(tag_id) WHERE dt.doc_id=? ORDER BY t.tag_id",
+                                (row["doc_id"],),
+                            )]
+                            by_id[entry["doc_id"]] = entry
+                fused = catalog_vectors.rrf_fuse_ids(
+                    [item["doc_id"] for item in results],
+                    [(doc_id, sim) for doc_id, sim in sem_hits if doc_id in by_id],
+                )
+                merged_results = []
+                for doc_id, rrf_score in fused:
+                    if doc_id in by_id:
+                        item = dict(by_id[doc_id])
+                        item["rrf_score"] = round(rrf_score, 6)
+                        merged_results.append(item)
+                added_count = sum(1 for doc_id, _ in fused if doc_id not in {r["doc_id"] for r in results} and doc_id in by_id)
+                total += added_count
+                results = merged_results[:limit]
+
+    if query_mode == "fulltext" and offset == 0:
+        import pcb_assistant.catalog.delta as catalog_delta
+
+        if catalog_delta.delta_path(directory).is_file():
+            delta_hits = catalog_delta.delta_search(
+                directory, query, doc_type=doc_type, source_type=source_type, limit=limit
+            )
+            if delta_hits:
+                seen_ids = {item["doc_id"] for item in results}
+                new_delta = [item for item in delta_hits if item["doc_id"] not in seen_ids]
+                if new_delta:
+                    total += len(new_delta)
+                    results = (new_delta + results)[:limit]
+
+    payload = {"total": total, "limit": limit, "offset": offset, "deduplicated": deduplicate,
+               "match_terms": match_terms, "filters": scope["filters"], "results": results}
+    if hybrid_reranked:
+        payload["hybrid_reranked"] = True
+    return payload
 
 
 def _check_document_id(doc_id):
@@ -387,6 +466,11 @@ def document(directory: Path, doc_id: str) -> dict:
             c.normalized_sha256,c.normalization_json FROM documents d JOIN contents c USING(content_id)
             WHERE d.doc_id=?""", (doc_id,)).fetchone()
         if row is None:
+            import pcb_assistant.catalog.delta as catalog_delta
+
+            delta_entry = catalog_delta.delta_document(directory, doc_id)
+            if delta_entry is not None:
+                return delta_entry
             raise CatalogError("document_not_found")
         entry = _decode_row(row)
         entry["independently_verified"] = bool(entry["independently_verified"])
@@ -795,6 +879,21 @@ def main() -> int:
     doctor_parser.add_argument("--probe-llm", action="store_true",
                                help="Send a minimal zero-data connectivity probe to the active LLM profile")
     doctor_parser.add_argument("--agent-config", type=Path, default=None)
+    vec_build_parser = commands.add_parser(
+        "vectors-build", help="Build external Sidecar semantic vector index (sidecar_vectors.sqlite3)")
+    vec_build_parser.add_argument("--backend", choices=("local_semantic_hash", "openai_compatible"),
+                                  default="local_semantic_hash")
+    vec_build_parser.add_argument("--limit", type=int, default=None)
+    vec_build_parser.add_argument("--base-url", default="")
+    vec_build_parser.add_argument("--model", default="")
+    commands.add_parser("vectors-status", help="Show external Sidecar vector index status")
+    commands.add_parser("delta-status", help="Show lightweight Delta overlay (delta.sqlite3) status")
+    delta_add_parser = commands.add_parser(
+        "delta-add", help="Import one local file (PDF/Excel/Word/CSV/TXT) into delta.sqlite3")
+    delta_add_parser.add_argument("file_path", type=Path)
+    delta_add_parser.add_argument("--title", default=None)
+    delta_add_parser.add_argument("--type", dest="doc_type", choices=DOCUMENT_TYPES, default="KNOWLEDGE")
+    delta_add_parser.add_argument("--tag", action="append", default=[])
     search_parser = commands.add_parser("search")
     search_parser.add_argument("query", nargs="?", default="")
     search_parser.add_argument("--type", choices=DOCUMENT_TYPES)
@@ -996,6 +1095,32 @@ def main() -> int:
             if args.auto_port:
                 web_argv.append("--auto-port")
             return web_main(web_argv)
+        elif args.command == "vectors-build":
+            import pcb_assistant.catalog.vectors as catalog_vectors
+            result = catalog_vectors.build_sidecar_index(
+                args.catalog,
+                backend=args.backend,
+                limit=args.limit,
+                base_url=args.base_url,
+                model=args.model,
+            )
+        elif args.command == "vectors-status":
+            import pcb_assistant.catalog.vectors as catalog_vectors
+            result = catalog_vectors.sidecar_status(args.catalog)
+        elif args.command == "delta-status":
+            import pcb_assistant.catalog.delta as catalog_delta
+            result = catalog_delta.delta_status(args.catalog)
+        elif args.command == "delta-add":
+            import pcb_assistant.catalog.delta as catalog_delta
+            file_p = Path(args.file_path).expanduser().resolve()
+            result = catalog_delta.delta_ingest_bytes(
+                args.catalog,
+                file_p.name,
+                file_p.read_bytes(),
+                title=args.title,
+                doc_type=args.doc_type,
+                tags=tuple(args.tag or ()),
+            )
         elif args.command == "search":
             result = search(args.catalog, args.query, doc_type=args.type, source_type=args.source,
                             tags=args.tag, limit=args.limit, offset=args.offset, deduplicate=not args.include_duplicates,

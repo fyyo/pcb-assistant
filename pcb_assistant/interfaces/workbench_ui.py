@@ -498,11 +498,20 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
   </div>
 </div>
 
-<!-- Doctor Modal -->
+<!-- Doctor & Storage Modal -->
 <div class="modal-mask" id="doctorModal">
   <div class="modal">
-    <h3>运行环境与知识库自检</h3>
+    <h3>运行环境、增量叠层库与语义索引管理</h3>
     <div id="doctorBody" style="margin-top:10px;">正在检测…</div>
+    <div class="sop-section" style="margin-top:12px;">
+      <h4><span>外挂语义向量库 & 增量叠层库（不动只读主库）</span></h4>
+      <div id="storageStatusText" class="hint" style="margin-bottom:8px;">正在读取存储层状态…</div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button class="btn sm" type="button" id="buildVectorsBtn">🧠 构建/刷新语义向量库</button>
+        <input type="file" id="deltaFileInput" style="display:none;" accept=".xlsx,.xlsm,.xls,.pdf,.docx,.pptx,.csv,.txt,.md" />
+        <button class="btn sm primary" type="button" id="importDeltaBtn">📥 永久导入文档到 Delta 叠层库</button>
+      </div>
+    </div>
     <div class="modal-foot">
       <button class="btn" type="button" id="doctorProbeBtn">⚡ 含模型连通性实测</button>
       <button class="btn primary" type="button" id="closeDoctorBtn">关闭</button>
@@ -1768,9 +1777,64 @@ async function loadDoctor(probe = false) {
     body.innerHTML = `<div style="color:var(--danger);">自检失败：${esc(e.message)}</div>`;
   }
 }
+async function loadStorageStatus() {
+  const el = document.getElementById('storageStatusText');
+  try {
+    const st = await api('/api/storage-status');
+    const v = st.sidecar_vectors || {};
+    const d = st.delta_overlay || {};
+    el.innerHTML =
+      `• 语义向量库 (sidecar_vectors.sqlite3)：${v.present ? `已就绪 · ${v.documents} 篇 (${(v.bytes/1024/1024).toFixed(1)} MB · ${esc(v.backend)})` : '尚未构建（点击下方一键构建）'}<br/>` +
+      `• 增量叠层库 (delta.sqlite3)：${d.present ? `已启用 · ${d.documents} 篇新增文档 (${(d.bytes/1024).toFixed(1)} KB)` : '暂无增量文档（导入新文件秒级生效，不动 667MB 主库）'}`;
+  } catch (e) {
+    el.textContent = '读取存储状态失败：' + e.message;
+  }
+}
 document.getElementById('openDoctorBtn').onclick = () => {
   document.getElementById('doctorModal').classList.add('open');
   loadDoctor(false);
+  loadStorageStatus();
+};
+document.getElementById('buildVectorsBtn').onclick = async () => {
+  const btn = document.getElementById('buildVectorsBtn');
+  btn.disabled = true;
+  btn.textContent = '构建中…';
+  try {
+    const res = await api('/api/vectors/build', { method: 'POST', body: JSON.stringify({ backend: 'local_semantic_hash' }) });
+    showToast(`语义向量库已就绪（${res.documents} 篇文档）`, 'ok');
+    await loadStorageStatus();
+  } catch (e) {
+    showToast('构建失败：' + e.message, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '🧠 构建/刷新语义向量库';
+  }
+};
+document.getElementById('importDeltaBtn').onclick = () => document.getElementById('deltaFileInput').click();
+document.getElementById('deltaFileInput').onchange = async (e) => {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  const btn = document.getElementById('importDeltaBtn');
+  btn.disabled = true;
+  btn.textContent = '导入中…';
+  try {
+    const buf = await file.arrayBuffer();
+    let bin = '';
+    const bytes = new Uint8Array(buf);
+    for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    const rec = await api('/api/delta/import', {
+      method: 'POST',
+      body: JSON.stringify({ filename: file.name, title: file.name, content_base64: btoa(bin) }),
+    });
+    showToast(`已导入 Delta 叠层库：${rec.title}（${rec.chars} 字）`, 'ok');
+    await loadStorageStatus();
+  } catch (err) {
+    showToast('导入失败：' + err.message, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '📥 永久导入文档到 Delta 叠层库';
+  }
 };
 document.getElementById('doctorProbeBtn').onclick = () => loadDoctor(true);
 document.getElementById('closeDoctorBtn').onclick = () => document.getElementById('doctorModal').classList.remove('open');
