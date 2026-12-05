@@ -686,16 +686,12 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
       </select>
     </div>
     <div class="field">
-      <label>Base URL（PCB_LLM_BASE_URL）</label>
+      <label>Base URL</label>
       <input type="text" id="cfgBaseUrl" placeholder="https://api.deepseek.com/v1" />
     </div>
     <div class="field">
-      <label>模型名称（PCB_LLM_MODEL）</label>
+      <label>模型名称</label>
       <input type="text" id="cfgModel" placeholder="deepseek-chat" />
-    </div>
-    <div class="field">
-      <label>API 密钥环境变量名（PCB_LLM_API_KEY_ENV）</label>
-      <input type="text" id="cfgKeyEnv" placeholder="DEEPSEEK_API_KEY" />
     </div>
     <div class="field">
       <label>API Key（留空保持原密钥；本机 Ollama 可免填）</label>
@@ -2524,7 +2520,6 @@ function fillSettingsForm(p) {
   document.getElementById('cfgProvider').value = p.PCB_LLM_PROVIDER || 'openai_chat_completions';
   document.getElementById('cfgBaseUrl').value = p.PCB_LLM_BASE_URL || '';
   document.getElementById('cfgModel').value = p.PCB_LLM_MODEL || '';
-  document.getElementById('cfgKeyEnv').value = p.PCB_LLM_API_KEY_ENV || 'DEEPSEEK_API_KEY';
   document.getElementById('cfgApiKey').value = '';
   document.getElementById('cfgKeyStatus').textContent = p.has_api_key
     ? `状态：渠道 [${editingProfileName}] 已保存密钥；留空则保持不变。`
@@ -2534,6 +2529,7 @@ function fillSettingsForm(p) {
   probeBox.textContent = '';
 }
 function collectSettingsPayload() {
+  const key = document.getElementById('cfgApiKey').value.trim();
   const payload = {
     profile_name: editingProfileName,
     label: document.getElementById('cfgLabel').value.trim() || editingProfileName,
@@ -2544,9 +2540,8 @@ function collectSettingsPayload() {
     PCB_LLM_PROVIDER: document.getElementById('cfgProvider').value,
     PCB_LLM_BASE_URL: document.getElementById('cfgBaseUrl').value.trim(),
     PCB_LLM_MODEL: document.getElementById('cfgModel').value.trim(),
-    PCB_LLM_API_KEY_ENV: document.getElementById('cfgKeyEnv').value.trim() || 'DEEPSEEK_API_KEY',
+    PCB_LLM_API_KEY_ENV: key ? 'PCB_PROFILE_API_KEY' : ((state.profile && state.profile.PCB_LLM_API_KEY_ENV) || 'PCB_PROFILE_API_KEY'),
   };
-  const key = document.getElementById('cfgApiKey').value.trim();
   if (key) payload.api_key = key;
   return payload;
 }
@@ -2572,7 +2567,6 @@ document.getElementById('cfgPresetSelect').onchange = (e) => {
   document.getElementById('cfgProvider').value = pr.PCB_LLM_PROVIDER;
   document.getElementById('cfgBaseUrl').value = pr.PCB_LLM_BASE_URL;
   document.getElementById('cfgModel').value = pr.PCB_LLM_MODEL;
-  document.getElementById('cfgKeyEnv').value = pr.PCB_LLM_API_KEY_ENV;
 };
 document.getElementById('newProfileBtn').onclick = () => {
   const row = document.getElementById('newProfileRow');
