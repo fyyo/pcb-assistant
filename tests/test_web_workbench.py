@@ -366,6 +366,14 @@ class WebWorkbenchTests(SyntheticCatalogTestCase):
                     self.assertEqual(resp.status, 200)
                     self.assertEqual(json.loads(resp.read().decode("utf-8"))["status"], "deleted")
 
+                # Also test POST /api/cases/<id>/delete (used by inline non-blocking UI delete)
+                _http_json(base + "/api/cases", method="POST", body={"case_id": "CASE_POST_DEL_04"})
+                status, post_del = _http_json(
+                    base + "/api/cases/CASE_POST_DEL_04/delete", method="POST", body={}
+                )
+                self.assertEqual(status, 200)
+                self.assertEqual(post_del["status"], "deleted")
+
                 # 6. Heartbeat, keep-alive toggle, and client-leave lifecycle endpoints
                 status, hb = _http_json(base + "/api/heartbeat", method="POST", body={})
                 self.assertEqual(status, 200)

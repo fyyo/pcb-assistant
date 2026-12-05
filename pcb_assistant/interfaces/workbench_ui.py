@@ -106,10 +106,11 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
   }
   .case-del-btn {
     opacity: 0; border: none; background: transparent; color: var(--muted); cursor: pointer;
-    font-size: 14px; line-height: 1; padding: 0 3px; border-radius: 4px;
+    font-size: 13px; line-height: 1; padding: 2px 5px; border-radius: 5px;
   }
-  .case-item:hover .case-del-btn { opacity: 1; }
-  .case-del-btn:hover { color: var(--danger); background: var(--danger-bg); }
+  .case-item:hover .case-del-btn, .case-item.active .case-del-btn { opacity: 1; }
+  @media (hover: none) { .case-del-btn { opacity: 0.85; } }
+  .case-del-btn:hover, .case-del-btn.arm { color: var(--danger); background: var(--danger-bg); opacity: 1; font-weight: 700; }
   .side-footer {
     padding: 10px 12px; border-top: 1px solid var(--border);
     display: flex; flex-direction: column; gap: 6px;
@@ -1052,16 +1053,35 @@ function renderCaseList() {
       selectCase(item.case_id);
     };
     const delBtn = el.querySelector('.case-del-btn');
+    delBtn.addEventListener('mousedown', (e) => {
+      // Prevent activeCaseTitleInput blur from racing and recreating the case before click
+      e.preventDefault();
+      e.stopPropagation();
+    });
     delBtn.onclick = async (e) => {
       e.stopPropagation();
-      if (!confirm(`确定永久删除病例 ${item.case_id} 及其现场附件吗？`)) return;
+      if (!delBtn.classList.contains('arm')) {
+        delBtn.classList.add('arm');
+        delBtn.textContent = '删?';
+        setTimeout(() => {
+          if (delBtn.isConnected) {
+            delBtn.classList.remove('arm');
+            delBtn.textContent = '×';
+          }
+        }, 3000);
+        return;
+      }
+      state.deletingCaseId = item.case_id;
+      delBtn.disabled = true;
       try {
-        await api('/api/cases/' + encodeURIComponent(item.case_id), { method: 'DELETE' });
+        await api(`/api/cases/${encodeURIComponent(item.case_id)}/delete`, { method: 'POST', body: '{}' });
         showToast(`已删除病例 ${item.case_id}`, 'ok');
         if (state.activeCaseId === item.case_id) await selectCase(null);
         else await loadCases();
       } catch (err) {
         showToast('删除失败：' + err.message, 'error');
+      } finally {
+        state.deletingCaseId = null;
       }
     };
     list.appendChild(el);
@@ -1133,7 +1153,7 @@ function renderCaseFilesBar() {
   });
   bar.querySelectorAll('.del-case-file').forEach(el => {
     el.onclick = async () => {
-      await api(`/api/cases/${encodeURIComponent(state.activeCaseId)}/files/${encodeURIComponent(el.dataset.fid)}`, { method: 'DELETE' });
+      await api(`/api/cases/${encodeURIComponent(state.activeCaseId)}/files/${encodeURIComponent(el.dataset.fid)}/delete`, { method: 'POST', body: '{}' });
       state.activeCase = await api('/api/cases/' + encodeURIComponent(state.activeCaseId));
       renderCaseFilesBar();
       await loadCases();
@@ -1967,7 +1987,7 @@ document.getElementById('promoteCaseBtn').onclick = async () => {
 };
 const titleInputEl = document.getElementById('activeCaseTitleInput');
 async function commitTitleRename() {
-  if (!state.activeCaseId) return;
+  if (!state.activeCaseId || state.deletingCaseId === state.activeCaseId) return;
   const newTitle = titleInputEl.value.trim();
   if (!newTitle || newTitle === (state.activeCase.title || '')) return;
   try {
@@ -2754,6 +2774,10 @@ document.getElementById('keepAliveChk').onchange = async (e) => {
     showToast('切换失败：' + err.message, 'error');
   }
 };
+window.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') sendHeartbeat();
+});
+window.addEventListener('focus', sendHeartbeat);
 window.addEventListener('pagehide', () => {
   if (navigator.sendBeacon) {
     navigator.sendBeacon('/api/client-leave', new Blob(['{}'], { type: 'application/json' }));

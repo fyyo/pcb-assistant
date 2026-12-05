@@ -46,10 +46,10 @@ LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 MAX_REQUEST_BODY_BYTES = 1_000_000
 MAX_UPLOAD_BODY_BYTES = 18_000_000
 _CASE_PATH_RE = re.compile(
-    r"^/api/cases/([A-Za-z0-9][A-Za-z0-9_-]{0,63})(?:/(notes|clear|rename|rca|report|report\.html|files))?$"
+    r"^/api/cases/([A-Za-z0-9][A-Za-z0-9_-]{0,63})(?:/(notes|clear|rename|delete|rca|report|report\.html|files))?$"
 )
 _CASE_FILE_PATH_RE = re.compile(
-    r"^/api/cases/([A-Za-z0-9][A-Za-z0-9_-]{0,63})/files/(FILE_[0-9a-f]{16})$"
+    r"^/api/cases/([A-Za-z0-9][A-Za-z0-9_-]{0,63})/files/(FILE_[0-9a-f]{16})(?:/(delete))?$"
 )
 _DOC_PATH_RE = re.compile(r"^/api/documents/((?:MAIL|CASE|KNOWLEDGE|ATTACHMENT|PUBLIC)_[0-9a-f]{24,32})$")
 
@@ -750,7 +750,7 @@ class WorkbenchServerState:
         toolset: str = "agent",
         api_token: str | None = None,
         auto_exit_on_close: bool = False,
-        idle_grace_seconds: float = 15.0,
+        idle_grace_seconds: float = 7200.0,
         supports_rebind: bool = False,
     ):
         self.catalog_directory = Path(catalog_directory).expanduser().resolve()
@@ -787,7 +787,7 @@ def create_server(
     toolset: str = "agent",
     api_token: str | None = None,
     auto_exit_on_close: bool = False,
-    idle_grace_seconds: float = 15.0,
+    idle_grace_seconds: float = 7200.0,
     supports_rebind: bool = False,
 ) -> ThreadingHTTPServer:
     clean_host = (host or DEFAULT_HOST).strip()
@@ -1113,14 +1113,24 @@ def create_server(
                     })
                     return
                 file_match = _CASE_FILE_PATH_RE.fullmatch(path)
-                if file_match:
+                if file_match and file_match.group(3) is None:
                     case_id, file_id = file_match.group(1), file_match.group(2)
                     case_data = state.workspace.open_or_create(case_id)
                     self._send_json(HTTPStatus.OK, state.workspace.read_attachment_text(case_data, file_id))
                     return
+                file_match = _CASE_FILE_PATH_RE.fullmatch(path)
+                if file_match and file_match.group(3) == "delete":
+                    case_id, file_id = file_match.group(1), file_match.group(2)
+                    case_data = state.workspace.open_or_create(case_id)
+                    self._send_json(HTTPStatus.OK, state.workspace.remove_attachment(case_data, file_id))
+                    return
+
                 match = _CASE_PATH_RE.fullmatch(path)
                 if match:
                     case_id, action = match.group(1), match.group(2)
+                    if action == "delete":
+                        self._send_json(HTTPStatus.OK, state.workspace.delete_case(case_id))
+                        return
                     case_data = state.workspace.open_or_create(case_id)
                     if action == "report":
                         md = _render_case_markdown_text(case_data).encode("utf-8")
@@ -1158,7 +1168,7 @@ def create_server(
                 return
             try:
                 file_match = _CASE_FILE_PATH_RE.fullmatch(path)
-                if file_match:
+                if file_match and file_match.group(3) is None:
                     case_id, file_id = file_match.group(1), file_match.group(2)
                     case_data = state.workspace.open_or_create(case_id)
                     self._send_json(HTTPStatus.OK, state.workspace.remove_attachment(case_data, file_id))
@@ -1482,9 +1492,19 @@ def create_server(
                         self._send_json(HTTPStatus.OK, response)
                     return
 
+                file_match = _CASE_FILE_PATH_RE.fullmatch(path)
+                if file_match and file_match.group(3) == "delete":
+                    case_id, file_id = file_match.group(1), file_match.group(2)
+                    case_data = state.workspace.open_or_create(case_id)
+                    self._send_json(HTTPStatus.OK, state.workspace.remove_attachment(case_data, file_id))
+                    return
+
                 match = _CASE_PATH_RE.fullmatch(path)
                 if match:
                     case_id, action = match.group(1), match.group(2)
+                    if action == "delete":
+                        self._send_json(HTTPStatus.OK, state.workspace.delete_case(case_id))
+                        return
                     case_data = state.workspace.open_or_create(case_id)
                     if action == "notes":
                         entry = state.workspace.append_note(case_data, body.get("text", ""))
@@ -1722,7 +1742,7 @@ def main(argv=None) -> int:
                                 continue
                             now = time.monotonic()
                             if (
-                                (cur_st.client_left_at is not None and now - cur_st.client_left_at >= 10.0)
+                                (cur_st.client_left_at is not None and now - cur_st.client_left_at >= 6.0)
                                 or (now - cur_st.last_heartbeat >= cur_st.idle_grace_seconds)
                             ):
                                 cur_srv.shutdown()
