@@ -839,6 +839,34 @@ function showToast(message, kind = 'info') {
   setTimeout(() => el.remove(), 2700);
 }
 
+async function copyText(text, okMessage = '已复制到剪贴板') {
+  const val = String(text || '');
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(val);
+      if (okMessage) showToast(okMessage, 'ok');
+      return true;
+    }
+  } catch (_) {}
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = val;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '-9999px';
+    document.body.appendChild(ta);
+    ta.select();
+    ta.setSelectionRange(0, val.length);
+    document.execCommand('copy');
+    ta.remove();
+    if (okMessage) showToast(okMessage, 'ok');
+    return true;
+  } catch (err) {
+    showToast('复制失败，请手动长按或框选复制', 'error');
+    return false;
+  }
+}
+
 function autoResizeInput() {
   const el = document.getElementById('questionInput');
   el.style.height = 'auto';
@@ -1233,10 +1261,7 @@ function renderChat() {
       chip.onclick = () => prefillFollowup(chip.dataset.followup);
     });
     a.querySelectorAll('.copy-ans-btn').forEach(btn => {
-      btn.onclick = async () => {
-        await navigator.clipboard.writeText(turns[Number(btn.dataset.turnIdx)].answer || '');
-        showToast('已复制回答内容', 'ok');
-      };
+      btn.onclick = () => copyText(turns[Number(btn.dataset.turnIdx)].answer || '', '已复制回答内容');
     });
     a.querySelectorAll('.retry-ans-btn').forEach(btn => {
       btn.onclick = () => {
@@ -1415,8 +1440,13 @@ function renderInspector() {
         }
       });
     });
-    document.getElementById('rcaAutoDraftBtn').onclick = () =>
+    document.getElementById('rcaAutoDraftBtn').onclick = () => {
+      if (!currentTurns().length) {
+        showToast('请先在左侧发起一次异常排查提问，再一键生成初稿（也可直接在下方手动添加要因）', 'error');
+        return;
+      }
       persistRca({ auto_draft: true }, '已根据最新排查自动生成 6M 鱼骨图与 5-Why 初稿');
+    };
     document.getElementById('rcaSaveBtn').onclick = () => persistRca(collectRcaFromDom());
     return;
   }
@@ -1763,8 +1793,10 @@ async function uploadCaseFile(file) {
     await selectCase(cid);
   }
   const btn = document.getElementById('uploadFileBtn');
+  const camBtn = document.getElementById('cameraSnapBtn');
   btn.disabled = true;
-  btn.textContent = '解析中…';
+  if (camBtn) camBtn.disabled = true;
+  btn.textContent = '⏳';
   try {
     const buf = await file.arrayBuffer();
     let binary = '';
@@ -1784,7 +1816,8 @@ async function uploadCaseFile(file) {
     showToast('文件解析失败：' + err.message, 'error');
   } finally {
     btn.disabled = false;
-    btn.textContent = '📎 附件';
+    if (camBtn) camBtn.disabled = false;
+    btn.textContent = '📎';
   }
 }
 
@@ -1845,7 +1878,7 @@ document.getElementById('searchForm').onsubmit = async (e) => {
             <button type="button" class="btn sm hit-ask-btn" data-doc="${esc(it.doc_id)}">💬 追问此文档</button>
           </div>
         </div>
-        <div style="font-size:12px;color:var(--muted);margin-top:6px;">${esc(it.snippet || it.summary || it.doc_id)}</div>
+        <div style="font-size:12px;color:var(--muted);margin-top:6px;">${esc(it.preview || it.snippet || it.summary || it.doc_id)}</div>
       </div>`).join('');
     box.querySelectorAll('.hit-read-btn').forEach(btn => {
       btn.onclick = () => openDocumentReader(btn.dataset.doc);
@@ -2140,7 +2173,7 @@ document.getElementById('calcMatSearchBtn').onclick = async () => {
     box.innerHTML = hits.map(it => `<div class="note-item" style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
       <div style="min-width:0;">
         <div style="font-weight:600;font-size:12px;">${esc(it.title || it.doc_id)}</div>
-        <div class="hint" style="margin-top:3px;">${esc((it.snippet || it.summary || '').slice(0, 140))}</div>
+        <div class="hint" style="margin-top:3px;">${esc((it.preview || it.snippet || it.summary || '').slice(0, 140))}</div>
       </div>
       <button type="button" class="btn sm calc-open-doc" data-doc="${esc(it.doc_id)}" style="flex-shrink:0;">📖 原文</button>
     </div>`).join('');
@@ -2341,47 +2374,28 @@ async function loadMobileModal() {
         p.onclick = () => { selectedIdx = parseInt(p.dataset.nidx, 10) || 0; renderQrArea(); };
       });
       const oaiUrlBtn = document.getElementById('copyOaiUrlBtn');
-      if (oaiUrlBtn) oaiUrlBtn.onclick = async () => {
-        await navigator.clipboard.writeText(cur.url.replace(/\/$/, '') + '/v1');
-        showToast('已复制 OpenAI 兼容 Base URL', 'ok');
-      };
+      if (oaiUrlBtn) oaiUrlBtn.onclick = () => copyText(cur.url.replace(/\/$/, '') + '/v1', '已复制 OpenAI 兼容 Base URL');
       const oaiModBtn = document.getElementById('copyOaiModelBtn');
-      if (oaiModBtn) oaiModBtn.onclick = async () => {
-        await navigator.clipboard.writeText('pcb-agent');
-        showToast('已复制模型 ID: pcb-agent', 'ok');
-      };
+      if (oaiModBtn) oaiModBtn.onclick = () => copyText('pcb-agent', '已复制模型 ID: pcb-agent');
       const owuiBtn = document.getElementById('copyOwuiPipeBtn');
       if (owuiBtn) owuiBtn.onclick = async () => {
         try {
           const data = await api('/api/openwebui-pipe');
-          await navigator.clipboard.writeText(data.pipe_code || '');
-          showToast('已复制 Open WebUI 原生引用 Pipe 插件代码', 'ok');
+          await copyText(data.pipe_code || '', '已复制 Open WebUI 原生引用 Pipe 插件代码');
         } catch (err) {
           showToast('获取插件失败：' + err.message, 'error');
         }
       };
       const pairBtn = document.getElementById('copyPairUrlBtn');
-      if (pairBtn) pairBtn.onclick = async () => {
-        await navigator.clipboard.writeText(cur.pairing_url);
-        showToast('已复制免密配对链接', 'ok');
-      };
+      if (pairBtn) pairBtn.onclick = () => copyText(cur.pairing_url, '已复制免密配对链接');
       const shortBtn = document.getElementById('copyShortUrlBtn');
-      if (shortBtn) shortBtn.onclick = async () => {
-        await navigator.clipboard.writeText(cur.url);
-        showToast('已复制短网址（需在手机端输入口令）', 'ok');
-      };
+      if (shortBtn) shortBtn.onclick = () => copyText(cur.url, '已复制短网址（需在手机端输入口令）');
       const togBtn = document.getElementById('toggleMobTokBtn');
       if (togBtn) togBtn.onclick = () => { showPlainToken = !showPlainToken; renderQrArea(); };
       const cpTok = document.getElementById('copyMobTokBtn');
-      if (cpTok && info.plain_token) cpTok.onclick = async () => {
-        await navigator.clipboard.writeText(info.plain_token);
-        showToast('已复制访问口令', 'ok');
-      };
+      if (cpTok && info.plain_token) cpTok.onclick = () => copyText(info.plain_token, '已复制访问口令');
       const fwBtn = document.getElementById('copyFwBtn');
-      if (fwBtn && info.firewall_hint) fwBtn.onclick = async () => {
-        await navigator.clipboard.writeText(info.firewall_hint);
-        showToast('已复制防火墙放行命令（管理员终端执行）', 'ok');
-      };
+      if (fwBtn && info.firewall_hint) fwBtn.onclick = () => copyText(info.firewall_hint, '已复制防火墙放行命令（管理员终端执行）');
     };
     renderQrArea();
   } catch (e) {
@@ -2699,14 +2713,10 @@ document.getElementById('openMcpInfoBtn').onclick = async () => {
   }
   document.getElementById('mcpModal').classList.add('open');
 };
-document.getElementById('copyStdioMcpBtn').onclick = async () => {
-  await navigator.clipboard.writeText(document.getElementById('mcpStdioPre').textContent);
-  showToast('已复制 stdio MCP 免密钥配置', 'ok');
-};
-document.getElementById('copyHttpMcpBtn').onclick = async () => {
-  await navigator.clipboard.writeText(document.getElementById('mcpInfoPre').textContent);
-  showToast('已复制 Streamable HTTP MCP 配置', 'ok');
-};
+document.getElementById('copyStdioMcpBtn').onclick = () =>
+  copyText(document.getElementById('mcpStdioPre').textContent, '已复制 stdio MCP 免密钥配置');
+document.getElementById('copyHttpMcpBtn').onclick = () =>
+  copyText(document.getElementById('mcpInfoPre').textContent, '已复制 Streamable HTTP MCP 配置');
 document.getElementById('closeMcpBtn').onclick = () => document.getElementById('mcpModal').classList.remove('open');
 
 // Global keyboard shortcuts & backdrop click to close modals

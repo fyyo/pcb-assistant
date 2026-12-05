@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
 namespace PCBWorkbenchLauncher
@@ -50,9 +51,11 @@ namespace PCBWorkbenchLauncher
             }
 
             // Fast path: if workbench is already running and not restarting, pop the window immediately.
-            if (!restart && !lanMode && ProbeHealth("http://127.0.0.1:8765/api/health"))
+            int configuredPort = ReadConfiguredPort(root);
+            string localUrl = string.Format("http://127.0.0.1:{0}/", configuredPort);
+            if (!restart && !lanMode && ProbeHealth(localUrl + "api/health"))
             {
-                OpenAppWindow("http://127.0.0.1:8765/");
+                OpenAppWindow(localUrl);
                 return 0;
             }
 
@@ -117,6 +120,29 @@ namespace PCBWorkbenchLauncher
                 if (File.Exists(cand)) return cand;
             }
             return null;
+        }
+
+        private static int ReadConfiguredPort(string root)
+        {
+            try
+            {
+                string rtFile = Path.Combine(root, ".private", "workbench_runtime.json");
+                if (File.Exists(rtFile))
+                {
+                    Match m = Regex.Match(File.ReadAllText(rtFile), "\"port\"\\s*:\\s*(\\d+)");
+                    if (m.Success) return int.Parse(m.Groups[1].Value);
+                }
+                string cfgFile = Path.Combine(root, ".private", "mobile_config.json");
+                if (File.Exists(cfgFile))
+                {
+                    Match m = Regex.Match(File.ReadAllText(cfgFile), "\"port\"\\s*:\\s*(\\d+)");
+                    if (m.Success) return int.Parse(m.Groups[1].Value);
+                }
+            }
+            catch
+            {
+            }
+            return 8765;
         }
 
         private static bool ProbeHealth(string url)

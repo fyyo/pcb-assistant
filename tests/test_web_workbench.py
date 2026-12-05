@@ -480,6 +480,25 @@ class WebWorkbenchTests(SyntheticCatalogTestCase):
                 t2 = web_workbench._load_or_create_lan_token(tok_file)
                 self.assertEqual(t1, t2)
                 self.assertGreaterEqual(len(t1), 8)
+
+                # In 0.0.0.0 LAN mode, local PC loopback (127.0.0.1) is never locked out by 401
+                lan_srv = web_workbench.create_server(
+                    host="0.0.0.0",
+                    port=0,
+                    catalog_directory=self.catalog,
+                    cases_dir=Path(tmp) / "cases_lan",
+                    profile_path=Path(tmp) / "agent_profile.json",
+                    api_token="lan-only-token",
+                )
+                lan_port = lan_srv.server_address[1]
+                threading.Thread(target=lan_srv.serve_forever, daemon=True).start()
+                try:
+                    st_code, h_data = _http_json(f"http://127.0.0.1:{lan_port}/api/health")
+                    self.assertEqual(st_code, 200)
+                    self.assertEqual(h_data["status"], "ok")
+                finally:
+                    lan_srv.shutdown()
+                    lan_srv.server_close()
             finally:
                 server.shutdown()
                 server.server_close()

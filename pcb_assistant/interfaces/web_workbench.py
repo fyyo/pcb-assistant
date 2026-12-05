@@ -276,12 +276,15 @@ def _save_profile(profile_path: Path, payload: dict) -> dict:
     return runtime_config.save_profile_settings(profile_path, payload)
 
 
-def _probe_existing_workbench(host: str, port: int) -> bool:
+def _probe_existing_workbench(host: str, port: int, *, api_token: str | None = None) -> bool:
     """Return True if an existing PCB workbench server responds healthily on host:port."""
+    from urllib.request import Request
+
     check_host = "127.0.0.1" if host in ("0.0.0.0", "::", "") else host
-    url = f"http://{check_host}:{port}/api/health"
+    headers = {"Authorization": f"Bearer {api_token}"} if api_token else {}
+    req = Request(f"http://{check_host}:{port}/api/health", headers=headers, method="GET")
     try:
-        with urlopen(url, timeout=0.8) as resp:
+        with urlopen(req, timeout=0.8) as resp:
             if resp.status != 200:
                 return False
             data = json.loads(resp.read(8192).decode("utf-8"))
@@ -848,6 +851,9 @@ def create_server(
         def _authorized(self) -> bool:
             if not state.api_token:
                 return True
+            bound_host = self.server.server_address[0]
+            if bound_host not in LOOPBACK_HOSTS and self.client_address[0] in LOOPBACK_HOSTS:
+                return True
             header = self.headers.get("Authorization", "")
             if header == f"Bearer {state.api_token}":
                 return True
@@ -1135,10 +1141,15 @@ def create_server(
                         self._send_json(HTTPStatus.OK, case_data)
                         return
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                return
             except CatalogError as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             except Exception:
-                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal_error"})
+                try:
+                    self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal_error"})
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                    return
 
         def do_DELETE(self):
             path = unquote(urlsplit(self.path).path)
@@ -1157,10 +1168,15 @@ def create_server(
                     self._send_json(HTTPStatus.OK, state.workspace.delete_case(case_match.group(1)))
                     return
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                return
             except CatalogError as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             except Exception:
-                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal_error"})
+                try:
+                    self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal_error"})
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                    return
 
         def do_POST(self):
             path = unquote(urlsplit(self.path).path)
@@ -1503,10 +1519,15 @@ def create_server(
                         self._send_json(HTTPStatus.OK, entry)
                         return
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                return
             except CatalogError as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             except Exception:
-                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal_error"})
+                try:
+                    self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal_error"})
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                    return
 
     server = ThreadingHTTPServer((clean_host, int(port)), Handler)
     server.workbench_state = state  # type: ignore[attr-defined]
@@ -1587,7 +1608,7 @@ def main(argv=None) -> int:
         except CatalogError:
             pass
 
-    if args.restart and preferred_port > 0 and _probe_existing_workbench(host, preferred_port):
+    if args.restart and preferred_port > 0 and _probe_existing_workbench(host, preferred_port, api_token=api_token):
         _stop_existing_workbench(host, preferred_port, api_token=api_token)
 
     should_open = args.open_browser or args.desktop
@@ -1595,7 +1616,7 @@ def main(argv=None) -> int:
         args.reuse_running
         and not args.restart
         and preferred_port > 0
-        and _probe_existing_workbench(host, preferred_port)
+        and _probe_existing_workbench(host, preferred_port, api_token=api_token)
     ):
         open_host = "127.0.0.1" if host in ("0.0.0.0", "::", "") else host
         url = f"http://{open_host}:{preferred_port}/"
@@ -1672,6 +1693,22 @@ def main(argv=None) -> int:
     print("按 Ctrl+C 或关闭工作台窗口即可停止服务。")
     if should_open:
         threading.Timer(0.4, lambda: open_workbench_window(open_url, desktop_mode=args.desktop)).start()
+
+    def _warmup_caches():
+        try:
+            import jieba
+            jieba.initialize()
+        except Exception:
+            pass
+        try:
+            import pcb_assistant.catalog.vectors as catalog_vectors
+            sp = catalog_vectors.sidecar_path(catalog_dir)
+            if sp.is_file():
+                catalog_vectors._load_sidecar_matrix(sp)
+        except Exception:
+            pass
+
+    threading.Thread(target=_warmup_caches, daemon=True).start()
 
     try:
         with readonly_connection_pool():
