@@ -566,6 +566,113 @@ class WebWorkbenchTests(SyntheticCatalogTestCase):
                 server.shutdown()
                 server.server_close()
 
+    def test_openai_v1_gateway_supports_models_multimodal_streaming_and_meta_tasks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            server, base = self._start_server(Path(tmp), api_token="mobile-app-token")
+            auth = {"Authorization": "Bearer mobile-app-token"}
+            try:
+                # 1. CORS OPTIONS preflight works without auth on /v1/chat/completions
+                opt_req = Request(base + "/v1/chat/completions", method="OPTIONS")
+                with urlopen(opt_req, timeout=10) as resp:
+                    self.assertEqual(resp.status, 204)
+                    self.assertEqual(resp.headers.get("Access-Control-Allow-Origin"), "*")
+
+                # 2. GET /v1/models lists pcb-agent & pcb-local
+                status, models = _http_json(base + "/v1/models", headers=auth)
+                self.assertEqual(status, 200)
+                model_ids = [m["id"] for m in models["data"]]
+                self.assertIn("pcb-agent", model_ids)
+                self.assertIn("pcb-local", model_ids)
+
+                # 3. Non-streaming multi-modal completion extracts inline base64 data locally
+                csv_data_uri = "data:text/csv;base64," + base64.b64encode(
+                    "Material,PP,ResinContent\nIT-180A,1080,65%\n".encode("utf-8")
+                ).decode("ascii")
+                status, comp = _http_json(
+                    base + "/v1/chat/completions",
+                    method="POST",
+                    headers=auth,
+                    body={
+                        "model": "pcb-local",
+                        "stream": False,
+                        "messages": [
+                            {
+                                "role": "user",
+                                "content": [
+                                    {"type": "text", "text": "8层板 IT-180A 压合后板边出现白斑，真空曲线正常，怎么排查？"},
+                                    {"type": "file", "file": {"filename": "stack.csv", "file_data": csv_data_uri}},
+                                ],
+                            }
+                        ],
+                    },
+                )
+                self.assertEqual(status, 200)
+                self.assertEqual(comp["object"], "chat.completion")
+                msg = comp["choices"][0]["message"]
+                self.assertIn("白斑", msg["content"])
+                self.assertIn("stack.csv", msg.get("reasoning_content", ""))
+                self.assertIsInstance(comp.get("citations"), list)
+
+                # 4. Streaming SSE completion emits reasoning_content + content + [DONE]
+                sse_req = Request(
+                    base + "/v1/chat/completions",
+                    data=json.dumps({
+                        "model": "pcb-local",
+                        "stream": True,
+                        "messages": [{"role": "user", "content": "8层板 IT-180A 压合后板边出现白斑怎么排查？"}],
+                    }).encode("utf-8"),
+                    headers={"Content-Type": "application/json", **auth},
+                    method="POST",
+                )
+                reasoning_chunks = []
+                content_chunks = []
+                saw_done = False
+                with urlopen(sse_req, timeout=15) as resp:
+                    self.assertEqual(resp.status, 200)
+                    for raw in resp:
+                        line = raw.decode("utf-8").strip()
+                        if not line.startswith("data: "):
+                            continue
+                        payload = line[6:].strip()
+                        if payload == "[DONE]":
+                            saw_done = True
+                            break
+                        chunk = json.loads(payload)
+                        delta = chunk["choices"][0]["delta"]
+                        if delta.get("reasoning_content"):
+                            reasoning_chunks.append(delta["reasoning_content"])
+                        if delta.get("content"):
+                            content_chunks.append(delta["content"])
+                self.assertTrue(saw_done)
+                self.assertGreater(len(reasoning_chunks), 0)
+                self.assertIn("白斑", "".join(content_chunks))
+
+                # 5. Client auto-title meta task fast-paths cleanly without scope-gate error
+                status, title_comp = _http_json(
+                    base + "/v1/chat/completions",
+                    method="POST",
+                    headers=auth,
+                    body={
+                        "model": "pcb-agent",
+                        "messages": [
+                            {"role": "user", "content": "8层板 IT-180A 板边白斑排查"},
+                            {"role": "assistant", "content": "排查建议..."},
+                            {"role": "user", "content": "Generate a concise 3-5 word title in JSON {\"title\": \"...\"}"},
+                        ],
+                    },
+                )
+                self.assertEqual(status, 200)
+                parsed_title = json.loads(title_comp["choices"][0]["message"]["content"])
+                self.assertIn("IT-180A", parsed_title["title"])
+
+                # 6. Open WebUI Pipe plugin code endpoint works
+                status, pipe_info = _http_json(base + "/api/openwebui-pipe", headers=auth)
+                self.assertEqual(status, 200)
+                self.assertIn("class Pipe", pipe_info["pipe_code"])
+            finally:
+                server.shutdown()
+                server.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

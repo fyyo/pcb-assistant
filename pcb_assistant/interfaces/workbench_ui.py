@@ -2309,6 +2309,26 @@ async function loadMobileModal() {
             ${tokRow}
           </div>
         </div>
+        <div class="sop-section" style="margin-top:10px;margin-bottom:0;">
+          <h4>
+            <span>🚀 原生手机 App (Kelivo / RikkaHub / Chatbox) &amp; 团队门户 (Open WebUI / Dify) 直连</span>
+            <span class="badge ok">OpenAI /v1 兼容</span>
+          </h4>
+          <div class="hint" style="margin:0 0 7px 0;">
+            手机拍照自动走本机离线 OCR（原图不出本机），实时查证轨迹自动渲染为原生「思考折叠框」：
+          </div>
+          <div class="trace-box" style="margin-top:4px;display:flex;justify-content:space-between;align-items:center;gap:8px;word-break:break-all;">
+            <span><strong>API 地址 (Base URL)：</strong>${esc(cur.url.replace(/\/$/, '') + '/v1')}</span>
+            <button type="button" class="btn sm" id="copyOaiUrlBtn">复制</button>
+          </div>
+          <div style="margin-top:6px;display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;">
+            <span><strong>模型 ID：</strong><code>pcb-agent</code>（受控脱敏 Agent） / <code>pcb-local</code>（纯离线）</span>
+            <div style="display:flex;gap:6px;">
+              <button type="button" class="btn sm" id="copyOaiModelBtn">复制模型名</button>
+              <button type="button" class="btn sm primary" id="copyOwuiPipeBtn" title="粘贴到 Open WebUI 管理员面板 Functions 中即可获得原生点击引用角标">📦 复制 Open WebUI 引用插件</button>
+            </div>
+          </div>
+        </div>
         ${info.firewall_hint ? `<details style="margin-top:8px;font-size:12px;color:var(--muted);">
           <summary style="cursor:pointer;">🛡 手机扫码后打不开？查看本机防火墙放行命令</summary>
           <div class="trace-box" style="margin-top:5px;display:flex;justify-content:space-between;align-items:center;gap:8px;word-break:break-all;">
@@ -2320,6 +2340,26 @@ async function loadMobileModal() {
       box.querySelectorAll('.net-pill').forEach(p => {
         p.onclick = () => { selectedIdx = parseInt(p.dataset.nidx, 10) || 0; renderQrArea(); };
       });
+      const oaiUrlBtn = document.getElementById('copyOaiUrlBtn');
+      if (oaiUrlBtn) oaiUrlBtn.onclick = async () => {
+        await navigator.clipboard.writeText(cur.url.replace(/\/$/, '') + '/v1');
+        showToast('已复制 OpenAI 兼容 Base URL', 'ok');
+      };
+      const oaiModBtn = document.getElementById('copyOaiModelBtn');
+      if (oaiModBtn) oaiModBtn.onclick = async () => {
+        await navigator.clipboard.writeText('pcb-agent');
+        showToast('已复制模型 ID: pcb-agent', 'ok');
+      };
+      const owuiBtn = document.getElementById('copyOwuiPipeBtn');
+      if (owuiBtn) owuiBtn.onclick = async () => {
+        try {
+          const data = await api('/api/openwebui-pipe');
+          await navigator.clipboard.writeText(data.pipe_code || '');
+          showToast('已复制 Open WebUI 原生引用 Pipe 插件代码', 'ok');
+        } catch (err) {
+          showToast('获取插件失败：' + err.message, 'error');
+        }
+      };
       const pairBtn = document.getElementById('copyPairUrlBtn');
       if (pairBtn) pairBtn.onclick = async () => {
         await navigator.clipboard.writeText(cur.pairing_url);

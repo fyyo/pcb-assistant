@@ -33,6 +33,7 @@ from pcb_assistant.catalog.common import CatalogError, DEFAULT_CATALOG, readonly
 import pcb_assistant.catalog.feedback as pilot_feedback
 import pcb_assistant.config as runtime_config
 import pcb_assistant.interfaces.mcp as phase6_mcp
+import pcb_assistant.interfaces.openai_gateway as openai_gateway
 import pcb_assistant.interfaces.qrcode_svg as qrcode_svg
 import pcb_assistant.interfaces.workbench as workbench
 from pcb_assistant.interfaces.workbench_ui import WORKBENCH_HTML
@@ -811,16 +812,34 @@ def create_server(
         def log_message(self, format, *args):  # noqa: A002
             return
 
+        def _external_cors_headers(self) -> dict[str, str]:
+            path = unquote(urlsplit(self.path).path)
+            if path.startswith("/v1/") or path in ("/v1", "/mcp"):
+                return {
+                    "Access-Control-Allow-Origin": "*",
+                    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+                    "Access-Control-Allow-Headers": "Authorization, Content-Type, Accept, Mcp-Session-Id",
+                }
+            return {}
+
         def _send_bytes(self, status: int, content_type: str, body: bytes, extra_headers=None):
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
-            for k, v in (extra_headers or {}).items():
+            merged_headers = {**self._external_cors_headers(), **(extra_headers or {})}
+            for k, v in merged_headers.items():
                 self.send_header(k, v)
             self.end_headers()
             self.wfile.write(body)
+
+        def do_OPTIONS(self):
+            cors = self._external_cors_headers()
+            if not cors:
+                self._send_json(HTTPStatus.METHOD_NOT_ALLOWED, {"error": "method_not_allowed"})
+                return
+            self._send_bytes(HTTPStatus.NO_CONTENT, "text/plain; charset=utf-8", b"", extra_headers=cors)
 
         def _send_json(self, status: int, payload: dict):
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -1041,6 +1060,7 @@ def create_server(
                         if os.name == "nt"
                         else f"sudo ufw allow {bound_port}/tcp"
                     )
+                    preferred_ip = lan_entries[0]["ip"] if lan_entries else "127.0.0.1"
                     self._send_json(HTTPStatus.OK, {
                         "lan_enabled": lan_enabled,
                         "bound_host": bound_host,
@@ -1054,12 +1074,25 @@ def create_server(
                         "lan_urls": lan_urls,
                         "pairing_urls": pairing_urls,
                         "lan_entries": lan_entries,
+                        "openai_base_url": f"http://{preferred_ip}:{bound_port}/v1" if lan_enabled else f"http://127.0.0.1:{bound_port}/v1",
+                        "openai_models": [openai_gateway.MODEL_AGENT, openai_gateway.MODEL_LOCAL],
                         "tailscale_ips": [e["ip"] for e in lan_entries if e["kind"] == "tailscale"],
                         "enable_command": "PCB压合工作台.exe --lan" if os.name == "nt" else "./start_workbench.sh --lan",
                         "firewall_hint": fw_hint,
                         "saved_config": saved_cfg,
                         "is_loopback_client": is_loopback_client,
                         "supports_rebind": state.supports_rebind,
+                    })
+                    return
+                if path == "/v1/models":
+                    self._send_json(HTTPStatus.OK, openai_gateway.list_models_payload())
+                    return
+                if path == "/api/openwebui-pipe":
+                    pipe_file = ROOT / "integrations" / "open_webui_pcb_pipe.py"
+                    compose_file = ROOT / "integrations" / "docker-compose.team-portal.yml"
+                    self._send_json(HTTPStatus.OK, {
+                        "pipe_code": pipe_file.read_text(encoding="utf-8") if pipe_file.is_file() else "",
+                        "docker_compose": compose_file.read_text(encoding="utf-8") if compose_file.is_file() else "",
                     })
                     return
                 if path == "/api/cases":
@@ -1137,11 +1170,38 @@ def create_server(
             try:
                 is_upload = bool(
                     (_CASE_PATH_RE.fullmatch(path) and path.endswith("/files"))
-                    or path == "/api/delta/import"
+                    or path in ("/api/delta/import", "/v1/chat/completions")
                 )
                 body = self._read_json(
                     max_bytes=MAX_UPLOAD_BODY_BYTES if is_upload else MAX_REQUEST_BODY_BYTES
                 )
+                if path == "/v1/chat/completions":
+                    parsed = openai_gateway.parse_chat_completion_request(body)
+                    if not parsed["stream"]:
+                        content, reasoning, citations = openai_gateway.run_completion(state, parsed)
+                        resp_obj = openai_gateway.build_non_streaming_response(
+                            completion_id="chatcmpl-" + secrets.token_hex(10),
+                            model=parsed["model"],
+                            content=content,
+                            reasoning_content=reasoning,
+                            citations=citations,
+                        )
+                        self._send_json(HTTPStatus.OK, resp_obj)
+                        return
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                    self.send_header("Cache-Control", "no-cache, no-store")
+                    self.send_header("X-Accel-Buffering", "no")
+                    for hk, hv in self._external_cors_headers().items():
+                        self.send_header(hk, hv)
+                    self.end_headers()
+                    try:
+                        for sse_chunk in openai_gateway.iter_streaming_chunks(state, parsed):
+                            self.wfile.write(sse_chunk.encode("utf-8"))
+                            self.wfile.flush()
+                    except (BrokenPipeError, ConnectionResetError, OSError):
+                        pass
+                    return
                 if path == "/api/profile":
                     saved = _save_profile(state.profile_path, body)
                     self._send_json(HTTPStatus.OK, saved)
