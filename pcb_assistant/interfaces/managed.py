@@ -298,7 +298,7 @@ class OpenAIResponsesProvider:
                 "Authorization": "Bearer " + self.config.api_key,
                 "Content-Type": "application/json",
                 "Accept": "application/json",
-                "User-Agent": "pcb-assistant/6.3",
+                "User-Agent": "Mozilla/5.0 (compatible; OpenAI-Python/1.50)",
             },
             method="POST",
         )
@@ -411,7 +411,7 @@ class OpenAIChatCompletionsProvider:
                 "Authorization": "Bearer " + self.config.api_key,
                 "Content-Type": "application/json",
                 "Accept": "application/json",
-                "User-Agent": "pcb-assistant/6.3",
+                "User-Agent": "Mozilla/5.0 (compatible; OpenAI-Python/1.50)",
             },
             method="POST",
         )

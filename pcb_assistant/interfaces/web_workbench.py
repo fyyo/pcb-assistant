@@ -1239,6 +1239,13 @@ def create_server(
                     )
                     self._send_json(HTTPStatus.OK, probe)
                     return
+                if path == "/api/profile/models":
+                    models_res = runtime_config.fetch_available_models(
+                        state.profile_path,
+                        overrides=body,
+                    )
+                    self._send_json(HTTPStatus.OK, models_res)
+                    return
                 if path == "/api/desktop-shortcut":
                     receipt = create_desktop_shortcut()
                     self._send_json(HTTPStatus.OK, receipt)

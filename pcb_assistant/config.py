@@ -452,6 +452,12 @@ def save_profile_settings(profile_path: Path, payload: dict) -> dict:
             raise CatalogError("invalid_api_key_env")
         if isinstance(value, bool):
             existing[key] = value
+        elif key == "PCB_LLM_BASE_URL":
+            norm_url = normalize_llm_base_url(str(value))
+            existing[key] = norm_url
+            p_url = urlsplit(norm_url)
+            if p_url.scheme == "http" and p_url.hostname in ("127.0.0.1", "localhost"):
+                existing["PCB_ALLOW_LOCALHOST_HTTP"] = True
         else:
             existing[key] = str(value).strip()
 
@@ -466,6 +472,101 @@ def save_profile_settings(profile_path: Path, payload: dict) -> dict:
 
     _write_profile_store(profile_path, store)
     return safe_profile_view(profile_path, profile_name=store["active_profile"])
+
+
+def normalize_llm_base_url(raw_url: str) -> str:
+    """Normalize common user-entered OpenAI base URLs (auto-strip /chat/completions, auto-add /v1)."""
+    u = (raw_url or "").strip().rstrip("/")
+    if not u:
+        return ""
+    for suffix in ("/chat/completions", "/responses", "/models"):
+        if u.endswith(suffix):
+            u = u[: -len(suffix)].rstrip("/")
+    parsed = urlsplit(u)
+    if parsed.scheme in ("http", "https") and parsed.netloc and parsed.path in ("", "/"):
+        u = f"{u}/v1"
+    return u
+
+
+def fetch_available_models(
+    profile_path: Path | None = None,
+    *,
+    overrides: dict | None = None,
+    opener=None,
+    timeout_seconds: int = 12,
+) -> dict:
+    """Query GET <BaseURL>/models to populate the UI model dropdown without manual typing."""
+    target = Path(profile_path) if profile_path is not None else DEFAULT_PROFILE_PATH
+    selected_name = str((overrides or {}).get("profile_name") or "").strip() or None
+    env, _ = load_runtime_env(
+        target,
+        profile_name=selected_name,
+        include_default_dotenv=(target == DEFAULT_PROFILE_PATH),
+    )
+    merged = dict(env)
+    if isinstance(overrides, dict):
+        for key in ALLOWED_PROFILE_ENV_KEYS:
+            if key in overrides and overrides[key] is not None:
+                val = overrides[key]
+                merged[key] = ("true" if val else "false") if isinstance(val, bool) else str(val).strip()
+        key_env = merged.get("PCB_LLM_API_KEY_ENV", "PCB_PROFILE_API_KEY").strip() or "PCB_PROFILE_API_KEY"
+        if isinstance(overrides.get("api_key"), str) and overrides["api_key"].strip():
+            merged[key_env] = overrides["api_key"].strip()
+
+    base_url = normalize_llm_base_url(merged.get("PCB_LLM_BASE_URL", ""))
+    if not base_url:
+        return {"ok": False, "models": [], "message": "请先填写 API 地址（Base URL）。"}
+    parsed = urlsplit(base_url)
+    is_local_http = parsed.scheme == "http" and parsed.hostname in ("127.0.0.1", "localhost")
+    if parsed.scheme not in ("https", "http"):
+        return {"ok": False, "models": [], "message": "API 地址必须以 https:// 或 http:// 开头。"}
+    if parsed.scheme == "http" and not is_local_http and not (merged.get("PCB_ALLOW_LOCALHOST_HTTP", "").lower() == "true"):
+        return {"ok": False, "models": [], "message": "公网接口请使用 https:// 开头。"}
+
+    key_env = merged.get("PCB_LLM_API_KEY_ENV", "DEEPSEEK_API_KEY").strip() or "DEEPSEEK_API_KEY"
+    api_key = (
+        merged.get(key_env, "").strip()
+        or merged.get("PCB_PROFILE_API_KEY", "").strip()
+        or merged.get("DEEPSEEK_API_KEY", "").strip()
+        or merged.get("OPENAI_API_KEY", "").strip()
+    )
+    if not api_key and not is_local_http:
+        return {"ok": False, "models": [], "message": "请先填写有效的 API Key。"}
+
+    req = Request(
+        f"{base_url}/models",
+        headers={
+            "Authorization": f"Bearer {api_key or 'ollama'}",
+            "Accept": "application/json",
+            "User-Agent": "Mozilla/5.0 (compatible; OpenAI-Python/1.50)",
+        },
+        method="GET",
+    )
+    active_opener = urlopen if opener is None else opener
+    try:
+        with active_opener(req, timeout=max(2, min(int(timeout_seconds), 25))) as resp:
+            raw = resp.read(500_000)
+        data = json.loads(raw.decode("utf-8"))
+        items = data.get("data") if isinstance(data, dict) else None
+        if not isinstance(items, list):
+            return {"ok": False, "models": [], "message": "网关未返回标准模型列表，请手动填写模型名称。"}
+        models = sorted({
+            str(m.get("id")).strip()
+            for m in items
+            if isinstance(m, dict) and str(m.get("id") or "").strip()
+        })
+        return {
+            "ok": True,
+            "base_url": base_url,
+            "models": models,
+            "message": f"成功拉取 {len(models)} 个可用模型",
+        }
+    except HTTPError as exc:
+        if exc.code in (401, 403):
+            return {"ok": False, "models": [], "message": f"HTTP {exc.code}：API Key 无效或无权访问模型列表。"}
+        return {"ok": False, "models": [], "message": f"拉取模型列表失败（HTTP {exc.code}），可手动输入模型名称。"}
+    except Exception as exc:
+        return {"ok": False, "models": [], "message": f"无法连接网关获取模型列表（{type(exc).__name__}）。"}
 
 
 def probe_llm_connection(
@@ -497,10 +598,20 @@ def probe_llm_connection(
 
     provider = merged.get("PCB_LLM_PROVIDER", "openai_chat_completions").strip()
     model = merged.get("PCB_LLM_MODEL", "").strip()
-    base_url = merged.get("PCB_LLM_BASE_URL", "").strip().rstrip("/")
+    base_url = normalize_llm_base_url(merged.get("PCB_LLM_BASE_URL", ""))
     key_env = merged.get("PCB_LLM_API_KEY_ENV", "DEEPSEEK_API_KEY").strip() or "DEEPSEEK_API_KEY"
-    api_key = merged.get(key_env, "").strip()
+    api_key = (
+        merged.get(key_env, "").strip()
+        or merged.get("PCB_PROFILE_API_KEY", "").strip()
+    )
     allow_local_http = merged.get("PCB_ALLOW_LOCALHOST_HTTP", "false").strip().lower() == "true"
+
+    if model.startswith("sk-") and len(model) >= 24:
+        return {
+            "ok": False,
+            "error_code": "key_in_model_field",
+            "message": "检测到「模型名称」中误填了 sk- 开头的密钥，请将其移入 API Key 框并选择正确的模型名。",
+        }
 
     if provider not in ("openai_chat_completions", "openai_responses"):
         return {"ok": False, "error_code": "invalid_provider", "message": "不支持的接口协议类型。"}
@@ -550,7 +661,7 @@ def probe_llm_connection(
             "Authorization": f"Bearer {effective_key}",
             "Content-Type": "application/json",
             "Accept": "application/json",
-            "User-Agent": "pcb-assistant/6.3",
+            "User-Agent": "Mozilla/5.0 (compatible; OpenAI-Python/1.50)",
         },
         method="POST",
     )

@@ -288,9 +288,10 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
   .modal h3 { margin: 0 0 12px 0; font-size: 16px; }
   .field { margin-bottom: 11px; }
   .field label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
-  .field input[type="text"], .field input[type="password"], .field select, .field textarea {
+  .field input[type="text"], .field input[type="password"], .field input[type="number"], .field select, .field textarea {
     width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; font-size: 13px; font-family: inherit;
   }
+  .key-masked { -webkit-text-security: disc; text-security: disc; }
   .field.row { display: flex; align-items: center; gap: 8px; }
   .field.row label { margin: 0; color: var(--text); font-weight: 500; }
   .modal-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
@@ -631,79 +632,68 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
 
 <!-- Settings Modal -->
 <div class="modal-mask" id="settingsModal">
-  <div class="modal">
-    <h3>模型渠道与脱敏出境配置</h3>
-    <div class="hint" style="margin-bottom:12px;">配置统一保存在本机 <code>.private/agent_profile.json</code>（Web、CLI 与 MCP 服务自动共享），密钥绝不回显明文。</div>
+  <div class="modal" style="width:520px;">
+    <h3>⚙ 模型网关配置</h3>
+    <div class="hint" style="margin-bottom:12px;">支持任意 OpenAI 兼容接口（DeepSeek / NewAPI / OneAPI / 通义 / Ollama）；调用前自动执行本机二次脱敏。</div>
     <div class="field">
-      <label>当前命名渠道（可保存多套网关随时切换）</label>
+      <label>当前渠道</label>
       <div style="display:flex; gap:6px;">
         <select id="cfgProfileSelect" style="flex:1;"></select>
-        <button class="btn sm" type="button" id="newProfileBtn">+ 新建渠道</button>
-        <button class="btn sm" type="button" id="deleteProfileBtn">删除</button>
+        <button class="btn sm" type="button" id="newProfileBtn">+ 新建</button>
+        <button class="btn sm danger" type="button" id="deleteProfileBtn">删除</button>
       </div>
     </div>
     <div class="field" id="newProfileRow" style="display:none;">
-      <label>新渠道标识（字母/数字/下划线/短横线）</label>
       <div style="display:flex; gap:6px;">
-        <input type="text" id="newProfileNameInput" placeholder="例如：newapi 或 local_ollama" />
-        <button class="btn sm primary" type="button" id="confirmNewProfileBtn">确认</button>
+        <input type="text" id="newProfileNameInput" placeholder="输入新渠道标识（如 newapi / ollama）" />
+        <button class="btn sm primary" type="button" id="confirmNewProfileBtn">确定</button>
       </div>
     </div>
     <div class="field">
-      <label>快速套用预设模板（可选）</label>
-      <select id="cfgPresetSelect">
-        <option value="">-- 选择常见网关模板自动填充 --</option>
-      </select>
+      <label>API 地址 (Base URL)</label>
+      <input type="text" id="cfgBaseUrl" placeholder="例如 https://api.deepseek.com/v1 或 http://127.0.0.1:11434/v1" autocomplete="off" spellcheck="false" />
     </div>
     <div class="field">
-      <label>渠道显示名称</label>
-      <input type="text" id="cfgLabel" placeholder="例如：内部 NewAPI 网关 / 本机 Ollama" />
-    </div>
-    <div class="field row">
-      <input type="checkbox" id="cfgAllowEgress" />
-      <label for="cfgAllowEgress">允许通过本机脱敏网关调用模型接口（PCB_ALLOW_CLOUD_EGRESS）</label>
-    </div>
-    <div class="field row">
-      <input type="checkbox" id="cfgAgentLoop" />
-      <label for="cfgAgentLoop">启用多步受控 Agent 查证循环（PCB_AGENT_LOOP）</label>
-    </div>
-    <div class="field row">
-      <input type="checkbox" id="cfgLocalHttp" />
-      <label for="cfgLocalHttp">允许连接本机 HTTP 模型服务（如 Ollama/vLLM 127.0.0.1）</label>
-    </div>
-    <div class="field">
-      <label>脱敏出境范围（PCB_EGRESS_SCOPE）</label>
-      <select id="cfgScope">
-        <option value="public_only">public_only（仅公开参考资料）</option>
-        <option value="sanitized_catalog">sanitized_catalog（允许二次脱敏零残留的 Catalog 摘录）</option>
-      </select>
-    </div>
-    <div class="field">
-      <label>接口协议（PCB_LLM_PROVIDER）</label>
-      <select id="cfgProvider">
-        <option value="openai_chat_completions">openai_chat_completions（DeepSeek / 通义千问 / OpenAI / NewAPI / Ollama）</option>
-        <option value="openai_responses">openai_responses（OpenAI Responses API）</option>
-      </select>
-    </div>
-    <div class="field">
-      <label>Base URL</label>
-      <input type="text" id="cfgBaseUrl" placeholder="https://api.deepseek.com/v1" />
-    </div>
-    <div class="field">
-      <label>模型名称</label>
-      <input type="text" id="cfgModel" placeholder="deepseek-chat" />
-    </div>
-    <div class="field">
-      <label>API Key（留空保持原密钥；本机 Ollama 可免填）</label>
-      <input type="password" id="cfgApiKey" placeholder="填入 API Key" autocomplete="off" />
+      <label>API Key（留空保持已存密钥；本机 Ollama 免填）</label>
+      <div style="display:flex; gap:6px;">
+        <input type="text" id="cfgApiKey" class="key-masked" placeholder="填入 sk-... 密钥" autocomplete="off" data-1p-ignore="true" data-lpignore="true" spellcheck="false" style="flex:1;" />
+        <button class="btn sm" type="button" id="toggleCfgKeyBtn">👁 显示</button>
+      </div>
       <div class="hint" id="cfgKeyStatus"></div>
     </div>
+    <div class="field">
+      <label>模型名称 (Model)</label>
+      <div style="display:flex; gap:6px;">
+        <input type="text" id="cfgModel" placeholder="点击右侧按钮自动获取，或手动输入模型 ID" autocomplete="off" spellcheck="false" style="flex:1;" />
+        <button class="btn sm primary" type="button" id="fetchModelsBtn">🔄 获取模型</button>
+      </div>
+      <select id="cfgModelPicker" style="display:none; margin-top:6px;"></select>
+    </div>
+    <details style="margin:8px 0 6px 0; font-size:12px; color:var(--muted);">
+      <summary style="cursor:pointer; user-select:none;">高级选项（默认无需修改）</summary>
+      <div style="margin-top:8px; padding:10px; background:var(--panel-alt); border:1px solid var(--border); border-radius:8px;">
+        <div class="field">
+          <label>接口协议</label>
+          <select id="cfgProvider">
+            <option value="openai_chat_completions">OpenAI Chat Completions（通用标准，99% 网关选此项）</option>
+            <option value="openai_responses">OpenAI Responses API（仅官方新协议）</option>
+          </select>
+        </div>
+        <div class="field" style="margin-bottom:0;">
+          <label>脱敏出境范围</label>
+          <select id="cfgScope">
+            <option value="sanitized_catalog">允许发送经二次脱敏零残留校验的知识库摘录（推荐）</option>
+            <option value="public_only">仅发送公开参考资料</option>
+          </select>
+        </div>
+      </div>
+    </details>
     <div id="probeResultBox" class="trace-box" style="display:none; margin-top:8px;"></div>
     <div class="modal-foot" style="justify-content:space-between;">
       <button class="btn" type="button" id="testConnBtn">⚡ 测试连接</button>
       <div style="display:flex; gap:8px;">
         <button class="btn" type="button" id="closeSettingsBtn">取消</button>
-        <button class="btn primary" type="button" id="saveSettingsBtn">保存并激活渠道</button>
+        <button class="btn primary" type="button" id="saveSettingsBtn">保存并启用</button>
       </div>
     </div>
   </div>
@@ -2486,7 +2476,7 @@ document.getElementById('caseFileInput').onchange = async (e) => {
   if (file) await uploadCaseFile(file);
 };
 
-// Settings modal
+// Settings modal (streamlined 3-field UX + live model picker)
 let editingProfileName = 'default';
 function fillSettingsForm(p) {
   editingProfileName = p.active_profile || 'default';
@@ -2499,47 +2489,51 @@ function fillSettingsForm(p) {
   for (const item of profiles) {
     const opt = document.createElement('option');
     opt.value = item.name;
-    opt.textContent = item.label && item.label !== item.name ? `${item.name} — ${item.label}` : item.name;
+    opt.textContent = item.name;
     if (item.name === editingProfileName) opt.selected = true;
     sel.appendChild(opt);
   }
-  const presetSel = document.getElementById('cfgPresetSelect');
-  presetSel.innerHTML = '<option value="">-- 选择常见网关模板自动填充 --</option>';
-  for (const pr of (p.presets || [])) {
-    const opt = document.createElement('option');
-    opt.value = pr.id;
-    opt.textContent = pr.label;
-    presetSel.appendChild(opt);
-  }
-  const activeItem = profiles.find(x => x.name === editingProfileName) || {};
-  document.getElementById('cfgLabel').value = activeItem.label || '';
-  document.getElementById('cfgAllowEgress').checked = !!p.PCB_ALLOW_CLOUD_EGRESS;
-  document.getElementById('cfgAgentLoop').checked = p.PCB_AGENT_LOOP !== false;
-  document.getElementById('cfgLocalHttp').checked = !!p.PCB_ALLOW_LOCALHOST_HTTP;
   document.getElementById('cfgScope').value = p.PCB_EGRESS_SCOPE || 'sanitized_catalog';
   document.getElementById('cfgProvider').value = p.PCB_LLM_PROVIDER || 'openai_chat_completions';
   document.getElementById('cfgBaseUrl').value = p.PCB_LLM_BASE_URL || '';
   document.getElementById('cfgModel').value = p.PCB_LLM_MODEL || '';
-  document.getElementById('cfgApiKey').value = '';
+  const keyInput = document.getElementById('cfgApiKey');
+  keyInput.value = '';
+  keyInput.classList.add('key-masked');
+  document.getElementById('toggleCfgKeyBtn').textContent = '👁 显示';
   document.getElementById('cfgKeyStatus').textContent = p.has_api_key
-    ? `状态：渠道 [${editingProfileName}] 已保存密钥；留空则保持不变。`
-    : `状态：渠道 [${editingProfileName}] 尚未保存密钥。`;
+    ? `已保存密钥（留空则保持不变；重新粘贴新密钥可覆盖更新）`
+    : `当前渠道尚未保存密钥`;
+  const picker = document.getElementById('cfgModelPicker');
+  picker.style.display = 'none';
+  picker.innerHTML = '';
   const probeBox = document.getElementById('probeResultBox');
   probeBox.style.display = 'none';
   probeBox.textContent = '';
 }
 function collectSettingsPayload() {
-  const key = document.getElementById('cfgApiKey').value.trim();
+  const baseUrl = document.getElementById('cfgBaseUrl').value.trim();
+  let model = document.getElementById('cfgModel').value.trim();
+  let key = document.getElementById('cfgApiKey').value.trim();
+  if (model.startsWith('sk-') && model.length >= 24 && !key) {
+    key = model;
+    model = '';
+    document.getElementById('cfgApiKey').value = key;
+    document.getElementById('cfgModel').value = '';
+    showToast('检测到将 sk- 密钥填入了模型框，已自动移至 API Key！请点「🔄 获取模型」选择模型。', 'info');
+  }
+  const isLocalHttp = /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/i.test(baseUrl);
+  const enableCloud = Boolean(baseUrl && model);
   const payload = {
     profile_name: editingProfileName,
-    label: document.getElementById('cfgLabel').value.trim() || editingProfileName,
-    PCB_ALLOW_CLOUD_EGRESS: document.getElementById('cfgAllowEgress').checked,
-    PCB_AGENT_LOOP: document.getElementById('cfgAgentLoop').checked,
-    PCB_ALLOW_LOCALHOST_HTTP: document.getElementById('cfgLocalHttp').checked,
+    label: editingProfileName,
+    PCB_ALLOW_CLOUD_EGRESS: enableCloud,
+    PCB_AGENT_LOOP: true,
+    PCB_ALLOW_LOCALHOST_HTTP: isLocalHttp,
     PCB_EGRESS_SCOPE: document.getElementById('cfgScope').value,
     PCB_LLM_PROVIDER: document.getElementById('cfgProvider').value,
-    PCB_LLM_BASE_URL: document.getElementById('cfgBaseUrl').value.trim(),
-    PCB_LLM_MODEL: document.getElementById('cfgModel').value.trim(),
+    PCB_LLM_BASE_URL: baseUrl,
+    PCB_LLM_MODEL: model,
     PCB_LLM_API_KEY_ENV: key ? 'PCB_PROFILE_API_KEY' : ((state.profile && state.profile.PCB_LLM_API_KEY_ENV) || 'PCB_PROFILE_API_KEY'),
   };
   if (key) payload.api_key = key;
@@ -2554,19 +2548,60 @@ document.getElementById('openSettingsBtn').onclick = openSettingsModal;
 document.getElementById('profileBadge').onclick = openSettingsModal;
 document.getElementById('cfgProfileSelect').onchange = async (e) => {
   const view = await api('/api/profile?name=' + encodeURIComponent(e.target.value));
+  state.profile = view;
   fillSettingsForm(view);
 };
-document.getElementById('cfgPresetSelect').onchange = (e) => {
-  const pr = ((state.profile || {}).presets || []).find(x => x.id === e.target.value);
-  if (!pr) return;
-  document.getElementById('cfgLabel').value = pr.label;
-  document.getElementById('cfgAllowEgress').checked = !!pr.PCB_ALLOW_CLOUD_EGRESS;
-  document.getElementById('cfgAgentLoop').checked = !!pr.PCB_AGENT_LOOP;
-  document.getElementById('cfgLocalHttp').checked = !!pr.PCB_ALLOW_LOCALHOST_HTTP;
-  document.getElementById('cfgScope').value = pr.PCB_EGRESS_SCOPE;
-  document.getElementById('cfgProvider').value = pr.PCB_LLM_PROVIDER;
-  document.getElementById('cfgBaseUrl').value = pr.PCB_LLM_BASE_URL;
-  document.getElementById('cfgModel').value = pr.PCB_LLM_MODEL;
+document.getElementById('toggleCfgKeyBtn').onclick = () => {
+  const inp = document.getElementById('cfgApiKey');
+  const btn = document.getElementById('toggleCfgKeyBtn');
+  const masked = inp.classList.toggle('key-masked');
+  btn.textContent = masked ? '👁 显示' : '🙈 隐藏';
+};
+document.getElementById('cfgModel').addEventListener('input', (e) => {
+  const v = e.target.value.trim();
+  if (v.startsWith('sk-') && v.length >= 24 && !document.getElementById('cfgApiKey').value.trim()) {
+    document.getElementById('cfgApiKey').value = v;
+    e.target.value = '';
+    showToast('已自动将 sk- 密钥移入 API Key 输入框，请点「🔄 获取模型」选择模型', 'ok');
+  }
+});
+document.getElementById('fetchModelsBtn').onclick = async () => {
+  const btn = document.getElementById('fetchModelsBtn');
+  const picker = document.getElementById('cfgModelPicker');
+  const box = document.getElementById('probeResultBox');
+  btn.disabled = true;
+  btn.textContent = '获取中…';
+  try {
+    const res = await api('/api/profile/models', { method: 'POST', body: JSON.stringify(collectSettingsPayload()) });
+    if (!res.ok || !res.models || !res.models.length) {
+      box.style.display = 'block';
+      box.style.color = 'var(--danger)';
+      box.textContent = '❌ ' + (res.message || '未获取到模型列表');
+      return;
+    }
+    if (res.base_url) document.getElementById('cfgBaseUrl').value = res.base_url;
+    const curModel = document.getElementById('cfgModel').value.trim();
+    picker.innerHTML = `<option value="">-- 从网关返回的 ${res.models.length} 个模型中点选 --</option>`
+      + res.models.map(m => `<option value="${esc(m)}"${m === curModel ? ' selected' : ''}>${esc(m)}</option>`).join('');
+    picker.style.display = 'block';
+    if (!curModel || curModel.startsWith('sk-')) {
+      document.getElementById('cfgModel').value = res.models[0];
+      picker.value = res.models[0];
+    }
+    box.style.display = 'block';
+    box.style.color = 'var(--ok)';
+    box.textContent = `✅ ${res.message}，已在上方下拉框列出`;
+  } catch (e) {
+    box.style.display = 'block';
+    box.style.color = 'var(--danger)';
+    box.textContent = '❌ 获取失败：' + e.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '🔄 获取模型';
+  }
+};
+document.getElementById('cfgModelPicker').onchange = (e) => {
+  if (e.target.value) document.getElementById('cfgModel').value = e.target.value;
 };
 document.getElementById('newProfileBtn').onclick = () => {
   const row = document.getElementById('newProfileRow');
@@ -2583,10 +2618,9 @@ document.getElementById('confirmNewProfileBtn').onclick = () => {
   const sel = document.getElementById('cfgProfileSelect');
   const opt = document.createElement('option');
   opt.value = editingProfileName;
-  opt.textContent = editingProfileName + '（新建未保存）';
+  opt.textContent = editingProfileName + '（新建）';
   opt.selected = true;
   sel.appendChild(opt);
-  document.getElementById('cfgLabel').value = editingProfileName;
   document.getElementById('cfgApiKey').value = '';
   document.getElementById('newProfileRow').style.display = 'none';
   document.getElementById('newProfileNameInput').value = '';
