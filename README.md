@@ -1,16 +1,16 @@
 <div align="center">
 
-# PCB 压合助手 (PCB Lamination Assistant)
+# PCB Lamination Workbench · 压合工艺智能排障工作台
 
-**面向 PCB 压合工艺的本地只读知识库、受控排查工作台与双协议 MCP 数字员工底座**
+**面向电子制造现场的私有知识图谱、反证诊断 Agent 与 8D 闭环系统（支持桌面 / 手机扫码 / MCP & OpenAI `/v1`）**
 
-*每一条排查结论可追回原文偏移 · 每一条出境摘录经二次脱敏零残留校验 · 证据不足只列缺口绝不瞎猜*
+*每一条排查结论可追回原文偏移 · 每一张现场照片不出本机 · 每一条出境摘录经二次脱敏零残留校验*
 
 [![CI](https://github.com/fyyo/pcb-assistant/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/fyyo/pcb-assistant/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue)
 ![License](https://img.shields.io/badge/license-Apache--2.0-green)
 ![Core](https://img.shields.io/badge/core-zero%20external%20deps-teal)
-![MCP](https://img.shields.io/badge/MCP-stdio%20%2B%20Streamable%20HTTP-purple)
+![Protocols](https://img.shields.io/badge/API-MCP%20%2B%20OpenAI%20%2Fv1%20%2B%20SSE-purple)
 
 </div>
 
@@ -20,9 +20,9 @@
 
 在 PCB 压合现场，排查白斑、分层、缺胶、空洞、翘曲或核对叠构表时，常见三个死结：
 
-| 常见做法 | 现场痛点 | PCB 压合助手的解法 |
+| 常见做法 | 现场痛点 | 本工作台的解法 |
 | --- | --- | --- |
-| **翻邮件 / 共享盘** | 资料散落在上万封历史邮件、Excel 叠构表和扫描 PDF 里，找一份记录要先想起是谁发的 | 离线构建本机只读 SQLite Catalog（全文索引 + `CASE ↔ MAIL ↔ ATTACHMENT ↔ KNOWLEDGE` 关系图谱），**0.1 秒直查原文** |
+| **翻邮件 / 共享盘** | 资料散落在上万封历史邮件、Excel 叠构表和扫描 PDF 里，找一份记录要先想起是谁发的 | 只读 SQLite FTS5 + 外挂语义向量 **RRF 双路混合检索** + Delta 增量叠层库 + `CASE ↔ MAIL ↔ ATTACHMENT ↔ KNOWLEDGE` 关系图谱，**毫秒级直查原文与关联附件** |
 | **直接问通用大模型** | 答得头头是道，却说不清哪句出自哪份文件，甚至编造温度、压力和标准号 | **强制引用白名单 + 数值依据核验**：所有判断必须挂真实 `[EXC_...]` 摘录，严禁编造摘录外数字，证据不足明确列缺口 |
 | **把工厂资料传云端 RAG** | 邮件含客户名、料号、人名、邮箱等敏感信息，无法直接上传公有云 | **默认 100% 纯本地离线**；显式开启外部模型时，先经本机 NER + 敏感词 **二次脱敏零残留守卫（`EgressGuard`）**，校验不过自动回退本地确定性回答 |
 
@@ -34,15 +34,15 @@
 Windows 直接双击根目录 `PCB压合工作台.exe`（由 [build_exe.ps1](scripts/launcher/build_exe.ps1) 编译的无黑框原生启动器），macOS / Linux 运行 [start_workbench.sh](start_workbench.sh)，自动以独立应用窗口打开（支持一键生成桌面图标、关窗自动退出后台，以及在顶部 **「📱 手机端」** 界面一键开启车间手机 PWA 拍照直连）：
 
 - **SSE 实时查证轨迹**：不再干等转圈，气泡内实时滚动推送执行步骤（`提取板材事实 → 反证排除 → 检索证据 → 两跳追查附件 → 脱敏与引用核验`）。
-- **结构化 SOP 病例看板**：自动提取板材、层数、发生位置与绿色「已排除/正常」观测标签；对与现场正常数据矛盾的候选原因自动施加**反证阻尼降权**，并将待核实项渲染为**一键点选追问芯片**。
+- **结构化 SOP 看板 + D4 6M 鱼骨图 / 5-Why / A4 8D 报告**：自动提取板材、层数、发生位置与绿色「已排除/正常」观测标签；对与现场正常数据矛盾的候选原因自动施加**反证阻尼降权**，支持一键生成 **6M（机/料/法/环/测/人）鱼骨图与 5-Why 追问链**，并直出打印级 A4 8D HTML 报告。
+- **内嵌 PCB 压合工艺与叠构对称计算器**：内置常用 PP 规格（`106 / 1080 / 2116 / 3313 / 7628`）压后介质厚度与填胶风险估算、多层板首尾对称性/板弯板翘校验及库内同板材历史参数直查。
 - **NotebookLM 式原文与附件阅读器**：点击任意 `[EXC_...]` 引用或检索命中，在右侧直接展开完整邮件正文、关联解析附件、相似历史案例与上下游关系链。
-- **双模顶栏 + 私有经验回流**：一键在 **「💬 智能排查」** 与 **「🔍 知识库直查」** 间切换；支持持久化病例管理、导出 Markdown 排查草稿，以及绑定回答指纹的私有纠错/经验回流账本（写入 `.private/`，绝不污染只读主库）。
-- **多渠道网关管理与连通实测**：图形化保存多套渠道（DeepSeek / NewAPI 兼容网关 / 本机 Ollama / OpenAI Responses / 纯离线），支持保存前 **「⚡ 测试连接」** 与 **「🩺 环境自检」**。
+- **极简三项模型网关与经验回流**：仅需填写 `API 地址 + API Key + 一键拉取模型列表` 即可接入 DeepSeek / NewAPI / Ollama 等兼容接口，支持连通性实测与私有经验回流账本（写入 `.private/`，绝不污染只读主库）。
 
-### 2. 有界受控 Agent 与双协议 MCP 数字员工底座
+### 2. 「一核三端」多模态网关与双协议 MCP 接入
 - **两跳证据深挖**：不仅搜邮件正文，还能沿 `CASE_ → MAIL_ → ATTACHMENT_ → KNOWLEDGE_` 关系链自动追查关联附件与叠构表摘录。
-- **双协议开箱即用**：同时提供本地 **stdio MCP**（[phase6_mcp.py](phase6_mcp.py)）与 **Streamable HTTP MCP**（`POST /mcp`）及 JSON REST API（`POST /api/answer`），可直接接入 Claude Desktop、Cursor、Cherry Studio、Dify、MaxKB、FastGPT、Open WebUI 及企业 IM 机器人。
-- **免密钥外部接入**：`phase6_mcp.py` 自动共享本机 `.private/agent_profile.json` 与 `.env` 配置，外部 MCP 客户端 JSON 中无需写入明文 API Key。
+- **双协议 MCP + 标准 OpenAI `/v1` 多模态网关**：单进程同时暴露本地 **stdio MCP**（[phase6_mcp.py](phase6_mcp.py)）、**Streamable HTTP MCP**（`POST /mcp`）与 **OpenAI 兼容接口**（`GET /v1/models`、`POST /v1/chat/completions`）。
+- **手机端拍照本机 OCR 零出境**：通过内置离线二维码扫码连接手机 PWA，或使用 **Kelivo / RikkaHub / Chatbox / Open WebUI / Dify** 直连 `/v1`——手机现场拍照自动在本机内存完成离线 RapidOCR 提取并推送原生「思考链」查证进度，**现场涉密原图绝不外发公有云**。
 
 ---
 
@@ -116,20 +116,21 @@ pcb-assistant --catalog data/my_catalog chat "压合后板边出现白斑，先�
 
 ### 配置外部模型（可选）
 
-配置遵循统一优先级：**命令行参数 > 环境变量 > 本机 `.env`（参考 [.env.example](.env.example)）> `.private/agent_profile.json` 激活渠道 > 默认纯本地离线**。最简单的方式是直接在工作台点击 **「⚙ 模型渠道与脱敏配置」** 套用预设模板并点击 **「⚡ 测试连接」**。
+配置遵循统一优先级：**命令行参数 > 环境变量 > 本机 `.env`（参考 [.env.example](.env.example)）> `.private/agent_profile.json` 激活渠道 > 默认纯本地离线**。最简单的方式是直接在工作台点击 **「⚙ 模型网关配置」** 填入地址与密钥后点 **「🔄 获取模型」** 与 **「⚡ 测试连接」**。
 
 ---
 
-## 接入外部 Agent 与数字员工平台
+## 接入手机原生 App、团队门户与外部 Agent
 
-1. **本地 stdio MCP**（Claude Desktop / Cursor / Cherry Studio 等，自动复用本机渠道配置，**无需在客户端写明文 Key**）：
+1. **原生手机 App（Kelivo / RikkaHub / Chatbox）与团队门户（Open WebUI / Dify）**：
+   在工作台点击 **「📱 手机」** 一键开启局域网接入，即可扫码直连手机 PWA，或复制 `http://<IP>:8765/v1`（模型选 `pcb-agent` / `pcb-local`）接入任意 OpenAI 兼容客户端；仓库还提供开箱即用的 [Open WebUI 原生引用角标插件](integrations/open_webui_pcb_pipe.py) 与 [团队门户 Compose 模板](integrations/docker-compose.team-portal.yml)。
+2. **本地 stdio MCP**（Claude Desktop / Cursor / Cherry Studio 等，自动复用本机渠道配置，**无需在客户端写明文 Key**）：
    ```powershell
    # 默认仅暴露单入口 pcb_answer；加 --toolset agent 开放全部 8 个只读工具
    pcb-mcp --catalog data/my_catalog --toolset agent
    ```
-   也可在工作台侧边栏点击 **「🔌 MCP / 数字员工接入」** 一键复制即用 JSON。
-2. **HTTP / 数字员工平台**（Dify / MaxKB / FastGPT / Open WebUI / 飞书 / 钉钉）：
-   启动 `web` 服务后，同时暴露 `POST /mcp`（MCP Streamable HTTP）、`POST /api/answer` 与 `POST /api/answer/stream`（SSE）。非本机地址监听强制要求 `--api-token` Bearer 鉴权。详见 [MCP 与工作台指南](docs/UNIFIED_PCB_ASSISTANT.md)。
+3. **HTTP MCP & REST / SSE API**（Dify / MaxKB / FastGPT / 企业 IM 机器人）：
+   启动 `web` 服务后，同时暴露 `POST /mcp`（MCP Streamable HTTP）、`POST /api/answer` 与 `POST /api/answer/stream`（SSE）。详见 [MCP 与工作台指南](docs/UNIFIED_PCB_ASSISTANT.md)。
 
 ---
 

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "pcb-assistant"
 version = "6.3.0"
-description = "Read-only PCB lamination knowledge base, diagnosis assistant, local Web workbench, and MCP server"
+description = "Local-first PCB lamination troubleshooting workbench, hybrid knowledge graph Agent, 8D RCA system, and MCP/OpenAI server"
 readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.11"
