@@ -811,6 +811,7 @@ def create_server(
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "pcb-workbench/2.0"
+        protocol_version = "HTTP/1.1"
 
         def log_message(self, format, *args):  # noqa: A002
             return
@@ -826,16 +827,19 @@ def create_server(
             return {}
 
         def _send_bytes(self, status: int, content_type: str, body: bytes, extra_headers=None):
+            self.close_connection = True
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Connection", "close")
             merged_headers = {**self._external_cors_headers(), **(extra_headers or {})}
             for k, v in merged_headers.items():
                 self.send_header(k, v)
             self.end_headers()
             self.wfile.write(body)
+            self.wfile.flush()
 
         def do_OPTIONS(self):
             cors = self._external_cors_headers()
@@ -863,15 +867,78 @@ def create_server(
                 return bool(tok and tok == state.api_token)
             return False
 
-        def _read_json(self, *, max_bytes: int = MAX_REQUEST_BODY_BYTES) -> dict:
-            raw_len = self.headers.get("Content-Length")
+        def _read_chunked_body(self, *, max_bytes: int) -> bytes:
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                size_line = self.rfile.readline(65536)
+                if not size_line:
+                    break
+                head = size_line.split(b";", 1)[0].strip()
+                if not head:
+                    continue
+                try:
+                    chunk_size = int(head, 16)
+                except ValueError as exc:
+                    raise CatalogError("invalid_chunked_encoding") from exc
+                if chunk_size == 0:
+                    while True:
+                        trailer = self.rfile.readline(65536)
+                        if not trailer or trailer in (b"\r\n", b"\n"):
+                            break
+                    break
+                if total + chunk_size > max_bytes:
+                    raise CatalogError("request_body_too_large")
+                data = self.rfile.read(chunk_size)
+                chunks.append(data)
+                total += len(data)
+                self.rfile.readline(16)
+            return b"".join(chunks)
+
+        def _drain_request_body(self, limit: int = 262_144) -> None:
+            """Drain unread POST/DELETE bytes before sending 401/403 so Winsock sends FIN instead of TCP RST."""
             try:
-                length = int(raw_len) if raw_len is not None else 0
-            except ValueError as exc:
-                raise CatalogError("invalid_content_length") from exc
-            if length < 0 or length > max_bytes:
-                raise CatalogError("request_body_too_large")
-            raw = self.rfile.read(length) if length else b"{}"
+                prev_timeout = self.connection.gettimeout()
+                self.connection.settimeout(0.4)
+                try:
+                    te = (self.headers.get("Transfer-Encoding") or "").lower()
+                    if "chunked" in te:
+                        self._read_chunked_body(max_bytes=limit)
+                    else:
+                        raw_len = self.headers.get("Content-Length")
+                        length = int(raw_len) if raw_len is not None else 0
+                        if 0 < length <= limit:
+                            self.rfile.read(length)
+                finally:
+                    self.connection.settimeout(prev_timeout)
+            except Exception:
+                pass
+
+        def _send_auth_error(self, path: str) -> None:
+            if path.startswith("/v1/") or path == "/v1":
+                self._send_json(HTTPStatus.UNAUTHORIZED, {
+                    "error": {
+                        "message": "鉴权失败：请在客户端 API Key 中填入电脑工作台「📱 手机」弹窗显示的车间访问口令。",
+                        "type": "invalid_request_error",
+                        "code": "invalid_api_key",
+                    }
+                })
+            else:
+                self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
+
+        def _read_json(self, *, max_bytes: int = MAX_REQUEST_BODY_BYTES) -> dict:
+            te = (self.headers.get("Transfer-Encoding") or "").lower()
+            if "chunked" in te:
+                raw = self._read_chunked_body(max_bytes=max_bytes) or b"{}"
+            else:
+                raw_len = self.headers.get("Content-Length")
+                try:
+                    length = int(raw_len) if raw_len is not None else 0
+                except ValueError as exc:
+                    raise CatalogError("invalid_content_length") from exc
+                if length < 0 or length > max_bytes:
+                    raise CatalogError("request_body_too_large")
+                raw = self.rfile.read(length) if length else b"{}"
             try:
                 parsed = json.loads(raw.decode("utf-8"))
             except (UnicodeError, ValueError) as exc:
@@ -931,7 +998,7 @@ def create_server(
                 )
                 return
             if not self._authorized():
-                self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
+                self._send_auth_error(path)
                 return
             try:
                 if path == "/api/health":
@@ -1164,7 +1231,8 @@ def create_server(
         def do_DELETE(self):
             path = unquote(urlsplit(self.path).path)
             if not self._authorized():
-                self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
+                self._drain_request_body()
+                self._send_auth_error(path)
                 return
             try:
                 file_match = _CASE_FILE_PATH_RE.fullmatch(path)
@@ -1191,7 +1259,8 @@ def create_server(
         def do_POST(self):
             path = unquote(urlsplit(self.path).path)
             if not self._authorized():
-                self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
+                self._drain_request_body()
+                self._send_auth_error(path)
                 return
             try:
                 is_upload = bool(
@@ -1214,10 +1283,12 @@ def create_server(
                         )
                         self._send_json(HTTPStatus.OK, resp_obj)
                         return
+                    self.close_connection = True
                     self.send_response(HTTPStatus.OK)
                     self.send_header("Content-Type", "text/event-stream; charset=utf-8")
                     self.send_header("Cache-Control", "no-cache, no-store")
                     self.send_header("X-Accel-Buffering", "no")
+                    self.send_header("Connection", "close")
                     for hk, hv in self._external_cors_headers().items():
                         self.send_header(hk, hv)
                     self.end_headers()
@@ -1410,10 +1481,12 @@ def create_server(
                     return
                 if path == "/api/answer/stream":
                     question, mode, active_case, history, filters = self._parse_answer_inputs(body)
+                    self.close_connection = True
                     self.send_response(HTTPStatus.OK)
                     self.send_header("Content-Type", "text/event-stream; charset=utf-8")
                     self.send_header("Cache-Control", "no-cache, no-store")
                     self.send_header("X-Accel-Buffering", "no")
+                    self.send_header("Connection", "close")
                     self.end_headers()
 
                     ev_queue: queue.Queue[tuple[str, dict] | None] = queue.Queue()

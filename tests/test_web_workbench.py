@@ -696,6 +696,47 @@ class WebWorkbenchTests(SyntheticCatalogTestCase):
                 status, pipe_info = _http_json(base + "/api/openwebui-pipe", headers=auth)
                 self.assertEqual(status, 200)
                 self.assertIn("class Pipe", pipe_info["pipe_code"])
+
+                # 7. Flutter Dio / Dart HttpClient compatibility: HTTP/1.1 Transfer-Encoding: chunked POST
+                import http.client
+                port_num = server.server_address[1]
+                conn = http.client.HTTPConnection("127.0.0.1", port_num, timeout=15)
+                raw_json = json.dumps({
+                    "model": "pcb-local",
+                    "stream": True,
+                    "messages": [{"role": "user", "content": "IT-180A 板边白斑排查"}],
+                }, ensure_ascii=False).encode("utf-8")
+                conn.putrequest("POST", "/v1/chat/completions")
+                conn.putheader("Authorization", "Bearer mobile-app-token")
+                conn.putheader("Content-Type", "application/json")
+                conn.putheader("Transfer-Encoding", "chunked")
+                conn.endheaders()
+                # Send body in 2 chunks + terminating 0 chunk
+                mid = len(raw_json) // 2
+                for piece in (raw_json[:mid], raw_json[mid:]):
+                    conn.send(f"{len(piece):x}\r\n".encode("ascii") + piece + b"\r\n")
+                conn.send(b"0\r\n\r\n")
+                resp = conn.getresponse()
+                self.assertEqual(resp.status, 200)
+                self.assertEqual(resp.version, 11)
+                sse_body = resp.read().decode("utf-8")
+                conn.close()
+                self.assertIn("[DONE]", sse_body)
+                self.assertIn("白斑", sse_body)
+
+                # 8. Unauthorized POST with body drains cleanly (returns 401 JSON instead of Winsock TCP RST)
+                conn2 = http.client.HTTPConnection("127.0.0.1", port_num, timeout=10)
+                conn2.request(
+                    "POST",
+                    "/v1/chat/completions",
+                    body=raw_json,
+                    headers={"Content-Type": "application/json", "Authorization": "Bearer wrong-key"},
+                )
+                resp2 = conn2.getresponse()
+                self.assertEqual(resp2.status, 401)
+                err_obj = json.loads(resp2.read().decode("utf-8"))
+                conn2.close()
+                self.assertEqual(err_obj["error"]["code"], "invalid_api_key")
             finally:
                 server.shutdown()
                 server.server_close()

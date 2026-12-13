@@ -463,6 +463,8 @@ def iter_streaming_chunks(state, parsed: dict):
         return
 
     include_reasoning = parsed.get("include_reasoning", True)
+    if include_reasoning:
+        yield _chunk({"reasoning_content": "• 已连接本机 PCB 压合受控引擎，正在准备检索与校验…\n"})
     for note in (parsed.get("media_notes") or []):
         if include_reasoning:
             yield _chunk({"reasoning_content": f"• {note}\n"})
@@ -505,7 +507,7 @@ def iter_streaming_chunks(state, parsed: dict):
 
     while True:
         try:
-            item = ev_queue.get(timeout=12.0)
+            item = ev_queue.get(timeout=2.5)
         except queue.Empty:
             yield ": ping\n\n"
             continue
