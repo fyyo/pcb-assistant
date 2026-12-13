@@ -848,8 +848,8 @@ def main() -> int:
     workbench_parser.add_argument("--toolset", choices=("single", "agent"), default="agent")
     web_parser = commands.add_parser(
         "web", help="Launch local Web workbench UI, REST API, and /mcp HTTP endpoint")
-    web_parser.add_argument("--host", default="127.0.0.1")
-    web_parser.add_argument("--port", type=int, default=8765)
+    web_parser.add_argument("--host", default=None)
+    web_parser.add_argument("--port", type=int, default=None)
     web_parser.add_argument("--cases-dir", type=Path)
     web_parser.add_argument("--agent-config", type=Path)
     web_parser.add_argument("--profile", default=None,
@@ -1068,10 +1068,12 @@ def main() -> int:
             from pcb_assistant.interfaces.web_workbench import main as web_main
             web_argv = [
                 "--catalog", str(args.catalog),
-                "--host", args.host,
-                "--port", str(args.port),
                 "--toolset", args.toolset,
             ]
+            if args.host is not None:
+                web_argv.extend(["--host", args.host])
+            if args.port is not None:
+                web_argv.extend(["--port", str(args.port)])
             if args.cases_dir:
                 web_argv.extend(["--cases-dir", str(args.cases_dir)])
             if args.agent_config:
