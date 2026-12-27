@@ -15,224 +15,507 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
 <title>PCB 压合排查工作台</title>
 <style>
   :root {
-    --bg: #f1f5f9;
+    --bg: #ffffff;
+    --sidebar-bg: #f8fafc;
     --panel: #ffffff;
     --panel-alt: #f8fafc;
     --panel-2: #f1f5f9;
     --border: #e2e8f0;
+    --border-subtle: #eef2f6;
     --border-strong: #cbd5e1;
     --text: #0f172a;
+    --text-secondary: #334155;
     --muted: #64748b;
+    --muted-light: #94a3b8;
     --accent: #2563eb;
     --accent-soft: #eff6ff;
     --accent-hover: #1d4ed8;
     --ok: #15803d;
-    --ok-bg: #dcfce7;
+    --ok-bg: #ecfdf5;
     --warn: #b45309;
-    --warn-bg: #fef3c7;
-    --danger: #b91c1c;
-    --danger-bg: #fee2e2;
-    --shadow-sm: 0 1px 2px rgba(15, 23, 42, .05);
-    --shadow-md: 0 6px 20px rgba(15, 23, 42, .08);
+    --warn-bg: #fffbeb;
+    --danger: #dc2626;
+    --danger-bg: #fef2f2;
+    --shadow-xs: 0 1px 2px rgba(15, 23, 42, .03);
+    --shadow-sm: 0 2px 8px rgba(15, 23, 42, .04);
+    --shadow-md: 0 8px 28px rgba(15, 23, 42, .07);
+    --shadow-pop: 0 12px 32px rgba(15, 23, 42, .12);
   }
   * { box-sizing: border-box; }
-  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar { width: 5px; height: 5px; }
   ::-webkit-scrollbar-track { background: transparent; }
-  ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 99px; }
-  ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+  ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, .35); border-radius: 99px; }
+  ::-webkit-scrollbar-thumb:hover { background: rgba(100, 116, 139, .55); }
   html, body {
     margin: 0; padding: 0; height: 100%;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-    background: var(--bg); color: var(--text); font-size: 14px; line-height: 1.55;
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    background: var(--bg); color: var(--text); font-size: 14px; line-height: 1.6;
     -webkit-font-smoothing: antialiased;
   }
+  svg.ico { width: 15px; height: 15px; stroke: currentColor; stroke-width: 1.8; fill: none; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+  svg.ico-lg { width: 20px; height: 20px; }
+
   .app {
     display: grid;
-    grid-template-columns: 256px 1fr 404px;
+    grid-template-columns: 252px 1fr 388px;
     height: 100vh;
     overflow: hidden;
-    transition: grid-template-columns .18s ease;
+    transition: grid-template-columns .22s cubic-bezier(.16, 1, .3, 1);
   }
   .app.inspector-collapsed {
-    grid-template-columns: 256px 1fr 0px;
+    grid-template-columns: 252px 1fr 0px;
   }
-  .sidebar, .inspector {
-    background: var(--panel);
+  .sidebar {
+    background: var(--sidebar-bg);
+    border-right: 1px solid var(--border);
+    display: flex; flex-direction: column;
+    overflow: hidden;
+    position: relative;
+  }
+  .inspector {
+    background: var(--sidebar-bg);
+    border-left: 1px solid var(--border);
     display: flex; flex-direction: column;
     overflow: hidden;
   }
-  .sidebar { border-right: 1px solid var(--border); }
-  .inspector { border-left: 1px solid var(--border); }
   .app.inspector-collapsed .inspector { border-left: none; }
+
+  /* Sidebar Brand & Actions */
   .brand {
-    padding: 15px 15px 13px 15px; border-bottom: 1px solid var(--border);
-    background: linear-gradient(135deg, #f8fafc 0%, #eff6ff 100%);
+    padding: 16px 16px 12px 16px;
   }
-  .brand h1 { margin: 0 0 4px 0; font-size: 15.5px; font-weight: 700; display: flex; align-items: center; justify-content: space-between; letter-spacing: -0.01em; }
-  .brand .sub { font-size: 11.5px; color: var(--muted); word-break: break-all; }
+  .brand-row {
+    display: flex; align-items: center; gap: 9px;
+  }
+  .brand-logo {
+    width: 28px; height: 28px; border-radius: 8px;
+    background: linear-gradient(135deg, #2563eb 0%, #1e40af 100%);
+    color: #fff; display: inline-flex; align-items: center; justify-content: center;
+    box-shadow: 0 2px 6px rgba(37, 99, 235, .25); flex-shrink: 0;
+  }
+  .brand h1 {
+    margin: 0; font-size: 14.5px; font-weight: 700; color: var(--text); letter-spacing: -0.01em;
+  }
+  .brand .sub {
+    margin-top: 6px; font-size: 11.5px; color: var(--muted);
+    display: flex; align-items: center; gap: 6px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .status-dot {
+    width: 6px; height: 6px; border-radius: 50%; background: #10b981; flex-shrink: 0;
+  }
   .side-actions {
-    padding: 10px 12px; display: flex; flex-direction: column; gap: 7px; border-bottom: 1px solid var(--border);
+    padding: 0 12px 10px 12px; display: flex; flex-direction: column; gap: 8px;
+  }
+  .new-case-btn {
+    width: 100%; justify-content: flex-start; padding: 8px 12px; font-weight: 600;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 9px;
+    color: var(--text); box-shadow: var(--shadow-xs); gap: 8px;
+  }
+  .new-case-btn:hover { border-color: #93c5fd; background: #fff; color: var(--accent); }
+  .side-search-wrap {
+    position: relative; display: flex; align-items: center;
+  }
+  .side-search-wrap svg {
+    position: absolute; left: 9px; color: var(--muted-light); pointer-events: none; width: 13.5px; height: 13.5px;
   }
   .side-search {
-    width: 100%; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px;
-    font-size: 12px; background: var(--panel-alt); outline: none; transition: border-color .15s, box-shadow .15s;
+    width: 100%; padding: 6px 28px 6px 28px; border: 1px solid transparent; border-radius: 8px;
+    font-size: 12px; background: rgba(226, 232, 240, .55); color: var(--text);
+    outline: none; transition: all .15s;
   }
-  .side-search:focus { border-color: var(--accent); background: var(--panel); box-shadow: 0 0 0 3px rgba(37,99,235,.1); }
+  .side-search::placeholder { color: var(--muted-light); }
+  .side-search:focus { border-color: var(--border-strong); background: var(--panel); box-shadow: var(--shadow-xs); }
+  .side-refresh-btn {
+    position: absolute; right: 4px; border: none; background: transparent; color: var(--muted-light);
+    cursor: pointer; padding: 3px; border-radius: 5px; display: inline-flex; align-items: center;
+  }
+  .side-refresh-btn:hover { color: var(--text); background: rgba(148, 163, 184, .16); }
+
+  /* Buttons */
   .btn {
-    border: 1px solid var(--border); background: var(--panel); color: var(--text);
+    border: 1px solid var(--border); background: var(--panel); color: var(--text-secondary);
     padding: 6px 11px; border-radius: 8px; cursor: pointer; font-size: 12.5px; font-weight: 500;
-    transition: background .15s, border-color .15s, box-shadow .15s, transform .08s;
-    display: inline-flex; align-items: center; justify-content: center; gap: 4px;
-    box-shadow: var(--shadow-sm);
+    transition: background .15s, border-color .15s, color .15s, box-shadow .15s;
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+    line-height: 1.2;
   }
-  .btn:hover { background: var(--panel-alt); border-color: var(--border-strong); }
-  .btn:active { transform: translateY(0.5px); }
-  .btn.primary { background: linear-gradient(180deg, #2563eb 0%, #1d4ed8 100%); color: #fff; border-color: #1d4ed8; }
-  .btn.primary:hover { background: linear-gradient(180deg, #1d4ed8 0%, #1e40af 100%); box-shadow: 0 2px 8px rgba(37,99,235,.25); }
-  .btn.danger { color: var(--danger); border-color: #fecaca; box-shadow: none; }
+  .btn:hover { background: var(--panel-alt); border-color: var(--border-strong); color: var(--text); }
+  .btn.ghost {
+    border-color: transparent; background: transparent; box-shadow: none; color: var(--muted);
+  }
+  .btn.ghost:hover { background: var(--panel-2); color: var(--text); border-color: transparent; }
+  .btn.primary {
+    background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600;
+    box-shadow: 0 1px 2px rgba(37, 99, 235, .18);
+  }
+  .btn.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); color: #fff; }
+  .btn.danger { color: var(--danger); border-color: #fecaca; background: #fff; }
   .btn.danger:hover { background: var(--danger-bg); }
-  .btn.sm { padding: 4px 8px; font-size: 11.5px; border-radius: 7px; }
-  .btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
-  .case-list { flex: 1; overflow-y: auto; padding: 8px; }
-  .case-item {
-    padding: 8px 10px; border-radius: 8px; cursor: pointer; margin-bottom: 4px;
-    border: 1px solid transparent; position: relative;
+  .btn.sm { padding: 5px 9px; font-size: 12px; border-radius: 7px; }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  /* Case List */
+  .case-list { flex: 1; overflow-y: auto; padding: 4px 10px 10px 10px; }
+  .case-section-label {
+    font-size: 11px; font-weight: 600; color: var(--muted-light);
+    padding: 10px 8px 4px 8px; letter-spacing: 0.02em;
   }
-  .case-item:hover { background: var(--panel-alt); }
-  .case-item.active { background: var(--accent-soft); border-color: #bfdbfe; }
-  .case-item .cid { font-weight: 600; font-size: 12.5px; display: flex; justify-content: space-between; align-items: center; gap: 4px; }
+  .case-item {
+    padding: 8px 10px; border-radius: 8px; cursor: pointer; margin-bottom: 2px;
+    border: 1px solid transparent; position: relative; transition: background .12s;
+  }
+  .case-item:hover { background: rgba(226, 232, 240, .55); }
+  .case-item.active {
+    background: var(--panel); border-color: var(--border);
+    box-shadow: var(--shadow-xs);
+  }
+  .case-item .cid {
+    font-weight: 600; font-size: 12.5px; color: var(--text);
+    display: flex; justify-content: space-between; align-items: center; gap: 6px;
+  }
+  .case-item.active .cid { color: var(--accent); }
   .case-item .ctitle {
-    font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px;
+    font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px;
   }
   .case-del-btn {
-    opacity: 0; border: none; background: transparent; color: var(--muted); cursor: pointer;
-    font-size: 13px; line-height: 1; padding: 2px 5px; border-radius: 5px;
+    opacity: 0; border: none; background: transparent; color: var(--muted-light); cursor: pointer;
+    font-size: 13px; line-height: 1; padding: 2px 5px; border-radius: 5px; transition: opacity .12s;
   }
   .case-item:hover .case-del-btn, .case-item.active .case-del-btn { opacity: 1; }
   @media (hover: none) { .case-del-btn { opacity: 0.85; } }
   .case-del-btn:hover, .case-del-btn.arm { color: var(--danger); background: var(--danger-bg); opacity: 1; font-weight: 700; }
+
+  /* Minimalist Sidebar Footer & Popover Menu */
   .side-footer {
     padding: 10px 12px; border-top: 1px solid var(--border);
-    display: flex; flex-direction: column; gap: 6px;
+    display: flex; align-items: center; gap: 6px; background: var(--sidebar-bg);
+    position: relative;
   }
+  .side-model-btn {
+    flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px;
+    padding: 7px 10px; border-radius: 8px; border: 1px solid transparent;
+    background: transparent; cursor: pointer; text-align: left; color: var(--text-secondary);
+    font-size: 12px; font-weight: 500; transition: background .15s;
+  }
+  .side-model-btn:hover { background: rgba(226, 232, 240, .65); color: var(--text); }
+  .side-model-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+  .icon-btn {
+    width: 32px; height: 32px; padding: 0; border-radius: 8px; border: 1px solid transparent;
+    background: transparent; color: var(--muted); cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+    transition: background .15s, color .15s;
+  }
+  .icon-btn:hover { background: rgba(226, 232, 240, .65); color: var(--text); }
+  .more-popover {
+    position: absolute; left: 10px; right: 10px; bottom: 54px; z-index: 45;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 11px;
+    box-shadow: var(--shadow-pop); padding: 6px; display: none; flex-direction: column; gap: 2px;
+  }
+  .more-popover.open { display: flex; animation: fadeIn .14s ease; }
+  .menu-item {
+    border: none; background: transparent; width: 100%; padding: 7px 10px; border-radius: 7px;
+    font-size: 12.5px; color: var(--text-secondary); cursor: pointer;
+    display: flex; align-items: center; gap: 8px; text-align: left; font-family: inherit;
+  }
+  .menu-item:hover { background: var(--panel-alt); color: var(--text); }
+  .menu-item.danger { color: var(--danger); }
+  .menu-item.danger:hover { background: var(--danger-bg); }
+  .menu-divider { height: 1px; background: var(--border-subtle); margin: 4px 2px; }
+
+  /* Main Workspace & Topbar */
   .main { display: flex; flex-direction: column; overflow: hidden; background: var(--bg); min-width: 0; }
   .topbar {
-    background: var(--panel); border-bottom: 1px solid var(--border);
-    padding: 8px 14px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
-    flex-wrap: wrap;
+    background: rgba(255, 255, 255, .92); backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--border-subtle);
+    height: 52px; padding: 0 18px;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-shrink: 0;
   }
-  .topbar-left, .topbar-right { display: flex; align-items: center; gap: 7px; min-width: 0; flex-wrap: wrap; }
+  .topbar-left, .topbar-right { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .topbar-sep { color: var(--border-strong); font-size: 15px; user-select: none; }
   .topbar-title-input {
-    font-weight: 600; font-size: 14px; border: 1px solid transparent; background: transparent;
-    padding: 3px 6px; border-radius: 6px; color: var(--text); max-width: 240px;
+    font-weight: 600; font-size: 13.5px; border: 1px solid transparent; background: transparent;
+    padding: 4px 8px; border-radius: 6px; color: var(--text); max-width: 240px;
+    text-overflow: ellipsis; transition: background .15s, border-color .15s;
   }
-  .topbar-title-input:hover { border-color: var(--border); background: var(--panel-alt); }
+  .topbar-title-input:not([readonly]):hover { background: var(--panel-alt); border-color: var(--border); }
   .topbar-title-input:focus { border-color: var(--accent); background: var(--panel); outline: none; }
+
   .badge {
     display: inline-flex; align-items: center; gap: 4px;
-    padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 500;
-    background: var(--panel-alt); color: var(--muted); border: 1px solid var(--border);
+    padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 500;
+    background: var(--panel-2); color: var(--muted); border: 1px solid transparent;
   }
   .badge.ok { background: var(--ok-bg); color: var(--ok); border-color: #bbf7d0; }
   .badge.warn { background: var(--warn-bg); color: var(--warn); border-color: #fde68a; }
   .badge.danger { background: var(--danger-bg); color: var(--danger); border-color: #fecaca; }
+
   .seg {
-    display: inline-flex; background: var(--panel-alt); border: 1px solid var(--border);
-    border-radius: 8px; padding: 2px;
+    display: inline-flex; background: var(--panel-2);
+    border-radius: 8px; padding: 2.5px; gap: 2px;
   }
   .seg button {
-    border: none; background: transparent; padding: 4px 9px; border-radius: 6px;
+    border: none; background: transparent; padding: 4px 10px; border-radius: 6px;
     cursor: pointer; font-size: 12px; color: var(--muted); font-weight: 600;
+    display: inline-flex; align-items: center; gap: 5px; transition: all .14s;
   }
+  .seg button:hover { color: var(--text); }
   .seg button.active {
-    background: var(--panel); color: var(--accent); box-shadow: 0 1px 2px rgba(0,0,0,.08);
+    background: var(--panel); color: var(--text); box-shadow: 0 1px 2px rgba(15, 23, 42, .08);
   }
-  .chat-scroll, .search-pane { flex: 1; overflow-y: auto; padding: 18px 22px; }
-  .search-pane { display: none; }
+  .kbd-hint {
+    font-size: 10px; font-weight: 500; color: var(--muted-light);
+    background: rgba(148, 163, 184, .16); padding: 0 4px; border-radius: 4px;
+  }
+
+  /* Chat & Direct Search Areas */
+  .chat-scroll, .search-pane { flex: 1; overflow-y: auto; padding: 24px 28px 16px 28px; }
+  .search-pane { display: none; background: var(--bg); }
   .search-bar {
-    max-width: 840px; margin: 0 auto 14px auto; display: flex; gap: 8px; flex-wrap: wrap;
-    background: var(--panel); padding: 11px; border-radius: 12px; border: 1px solid var(--border);
+    max-width: 780px; margin: 0 auto 18px auto; display: flex; gap: 8px; flex-wrap: wrap;
+    background: var(--panel); padding: 8px; border-radius: 12px;
+    border: 1px solid var(--border-strong); box-shadow: var(--shadow-sm);
   }
   .search-bar input {
-    flex: 1; min-width: 220px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 13.5px;
+    flex: 1; min-width: 220px; padding: 8px 12px; border: none; border-radius: 8px;
+    font-size: 13.5px; outline: none; background: transparent;
   }
   .search-bar select {
-    padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; font-size: 13px; background: var(--panel);
+    padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px;
+    font-size: 12.5px; background: var(--panel-alt); color: var(--text-secondary); outline: none;
   }
-  .search-results { max-width: 840px; margin: 0 auto; }
+  .search-results { max-width: 780px; margin: 0 auto; }
   .search-hit {
-    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
-    padding: 12px 14px; margin-bottom: 10px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 11px;
+    padding: 13px 16px; margin-bottom: 10px; transition: border-color .15s, box-shadow .15s;
   }
-  .search-hit:hover { border-color: #93c5fd; }
-  .empty-state { max-width: 680px; margin: 36px auto; text-align: center; }
-  .empty-state h2 { margin: 0 0 8px 0; font-size: 19px; }
-  .empty-state p { margin: 0 0 18px 0; color: var(--muted); }
-  .sample-grid { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
-  .sample-chip, .quick-chip {
+  .search-hit:hover { border-color: #93c5fd; box-shadow: var(--shadow-xs); }
+
+  /* Centered Empty Hero */
+  .empty-state {
+    max-width: 680px; margin: 7vh auto 24px auto; text-align: center; padding: 0 12px;
+  }
+  .hero-icon {
+    width: 44px; height: 44px; border-radius: 12px; margin: 0 auto 14px auto;
+    background: var(--accent-soft); color: var(--accent); border: 1px solid #dbeafe;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .empty-state h2 {
+    margin: 0 0 6px 0; font-size: 20px; font-weight: 700; letter-spacing: -0.02em; color: var(--text);
+  }
+  .empty-state p { margin: 0 0 24px 0; color: var(--muted); font-size: 13.5px; }
+  .sample-grid {
+    display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; text-align: left;
+  }
+  .sample-chip {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 11px;
+    padding: 12px 14px; cursor: pointer; color: var(--text); text-align: left;
+    transition: border-color .15s, background .15s, box-shadow .15s;
+    display: flex; flex-direction: column; gap: 4px;
+  }
+  .sample-chip:hover {
+    border-color: #93c5fd; background: #fafcff; box-shadow: var(--shadow-sm);
+  }
+  .sample-tag { font-size: 11px; font-weight: 600; color: var(--accent); }
+  .sample-text { font-size: 12.5px; color: var(--text-secondary); line-height: 1.45; }
+
+  .quick-chip {
     background: var(--panel); border: 1px solid var(--border); border-radius: 999px;
-    padding: 5px 11px; cursor: pointer; font-size: 12px; color: var(--text); text-align: left;
+    padding: 4px 11px; cursor: pointer; font-size: 12px; color: var(--text-secondary);
+    transition: all .14s;
   }
-  .sample-chip { border-radius: 10px; padding: 8px 12px; font-size: 12.5px; }
-  .sample-chip:hover, .quick-chip:hover { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
-  .msg { max-width: 840px; margin: 0 auto 16px auto; display: flex; flex-direction: column; }
+  .quick-chip:hover { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+
+  /* Editorial Chat Messages */
+  .msg { max-width: 780px; margin: 0 auto 22px auto; display: flex; flex-direction: column; }
   .msg.user { align-items: flex-end; }
   .msg.assistant { align-items: flex-start; }
-  .bubble { padding: 13px 16px; border-radius: 14px; max-width: 100%; word-break: break-word; }
+  .bubble { max-width: 100%; word-break: break-word; }
   .msg.user .bubble {
-    background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%); color: #fff;
-    border-bottom-right-radius: 4px; white-space: pre-wrap;
-    box-shadow: 0 3px 10px rgba(37, 99, 235, .18);
+    background: var(--panel-2); color: var(--text);
+    padding: 10px 16px; border-radius: 18px 18px 4px 18px;
+    max-width: 78%; white-space: pre-wrap; font-size: 14px;
   }
   .msg.assistant .bubble {
-    background: var(--panel); border: 1px solid var(--border); border-bottom-left-radius: 4px; width: 100%;
-    box-shadow: var(--shadow-sm);
+    background: transparent; width: 100%; padding: 2px 4px;
   }
-  .md h2 { margin: 13px 0 7px 0; font-size: 14.5px; border-bottom: 1px solid #f1f5f9; padding-bottom: 4px; color: var(--text); }
-  .md h3 { margin: 10px 0 5px 0; font-size: 13.5px; color: #1e3a8a; }
+  .ans-header {
+    display: flex; align-items: center; gap: 7px; margin-bottom: 6px;
+    font-size: 12px; font-weight: 600; color: var(--text-secondary);
+  }
+  .ans-avatar {
+    width: 22px; height: 22px; border-radius: 6px; background: var(--accent-soft);
+    color: var(--accent); display: inline-flex; align-items: center; justify-content: center;
+    border: 1px solid #dbeafe;
+  }
+  .md { font-size: 14px; line-height: 1.7; color: var(--text); }
+  .md h2 {
+    margin: 14px 0 8px 0; font-size: 15px; font-weight: 700;
+    color: var(--text); letter-spacing: -0.01em;
+  }
+  .md h3 {
+    margin: 12px 0 6px 0; font-size: 13.5px; font-weight: 600; color: var(--text-secondary);
+  }
   .md h2:first-child, .md h3:first-child { margin-top: 0; }
-  .md p { margin: 6px 0; }
-  .md ul, .md ol { margin: 6px 0; padding-left: 20px; }
-  .md li { margin: 4px 0; }
+  .md p { margin: 7px 0; }
+  .md ul, .md ol { margin: 7px 0; padding-left: 20px; }
+  .md li { margin: 5px 0; }
   .md blockquote {
-    margin: 8px 0 4px 0; padding: 7px 11px; border-left: 3px solid #93c5fd;
-    background: var(--panel-alt); border-radius: 0 7px 7px 0; font-size: 12.5px; color: var(--muted);
+    margin: 10px 0 6px 0; padding: 8px 12px; border-left: 3px solid #cbd5e1;
+    background: var(--panel-alt); border-radius: 0 8px 8px 0; font-size: 12.5px; color: var(--muted);
   }
   .cite-pill {
     display: inline-flex; align-items: center; justify-content: center;
-    min-width: 22px; padding: 0 6px; height: 19px; margin: 0 2px; border-radius: 999px;
-    background: var(--accent-soft); color: var(--accent); border: 1px solid #bfdbfe;
-    font-weight: 700; font-size: 11px; cursor: pointer; vertical-align: baseline;
-    transition: background .15s, transform .08s;
+    min-width: 20px; padding: 0 5px; height: 18px; margin: 0 2px; border-radius: 5px;
+    background: var(--accent-soft); color: var(--accent); border: 1px solid #dbeafe;
+    font-weight: 600; font-size: 11px; cursor: pointer; vertical-align: baseline;
+    transition: all .14s;
   }
   .cite-pill:hover { background: var(--accent); color: #fff; border-color: var(--accent); }
+
+  /* Quiet Message Footer */
   .meta-bar {
-    margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--border);
-    font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: space-between;
+    margin-top: 10px; padding-top: 6px;
+    font-size: 12px; color: var(--muted-light);
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between;
   }
+  .meta-info { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 11.5px; color: var(--muted); }
+  .meta-actions {
+    display: flex; gap: 2px; opacity: 0.65; transition: opacity .15s;
+  }
+  .msg.assistant:hover .meta-actions { opacity: 1; }
+  .ghost-act {
+    border: none; background: transparent; color: var(--muted); cursor: pointer;
+    padding: 3px 8px; border-radius: 6px; font-size: 11.5px; display: inline-flex; align-items: center; gap: 4px;
+  }
+  .ghost-act:hover { background: var(--panel-2); color: var(--text); }
+
   .trace-box {
     margin-top: 8px; background: var(--panel-alt); border: 1px solid var(--border);
-    border-radius: 8px; padding: 8px 10px; font-size: 12px; font-family: ui-monospace, Consolas, monospace;
+    border-radius: 8px; padding: 8px 10px; font-size: 11.5px; color: var(--text-secondary);
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
   }
   .live-steps { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); }
-  .live-step { display: flex; align-items: center; gap: 6px; }
-  .live-step .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); display: inline-block; }
-  .composer { background: var(--panel); border-top: 1px solid var(--border); padding: 10px 18px; }
-  .composer-inner { max-width: 840px; margin: 0 auto; display: flex; gap: 8px; align-items: flex-end; }
-  .composer textarea {
-    flex: 1; resize: none; min-height: 44px; max-height: 168px; padding: 10px 12px;
-    border: 1px solid var(--border); border-radius: 10px; font-family: inherit; font-size: 13.5px; outline: none;
-    overflow-y: auto;
+  .live-step { display: flex; align-items: center; gap: 7px; }
+  .live-step .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); display: inline-block; }
+
+  /* Unified Floating Composer Card */
+  .composer {
+    background: linear-gradient(180deg, rgba(255,255,255,0) 0%, #ffffff 24%);
+    padding: 6px 24px 16px 24px; flex-shrink: 0;
   }
-  .composer textarea:focus { border-color: var(--accent); }
-  .tabs { display: flex; border-bottom: 1px solid var(--border); background: var(--panel-alt); }
+  .composer-wrap { max-width: 780px; margin: 0 auto; }
+  .shop-chips {
+    display: flex; gap: 6px; overflow-x: auto; padding-bottom: 8px; scrollbar-width: none;
+  }
+  .shop-chips::-webkit-scrollbar { display: none; }
+  .shop-chip {
+    flex-shrink: 0; border: 1px solid var(--border); background: var(--panel);
+    color: var(--muted); border-radius: 999px; padding: 3px 10px; font-size: 11.5px;
+    cursor: pointer; transition: all .14s;
+  }
+  .shop-chip:hover { border-color: #93c5fd; color: var(--accent); background: var(--accent-soft); }
+
+  .composer-card {
+    background: var(--panel); border: 1px solid var(--border-strong); border-radius: 15px;
+    box-shadow: var(--shadow-sm); padding: 8px 10px 8px 12px;
+    transition: border-color .16s, box-shadow .16s;
+  }
+  .composer-card:focus-within {
+    border-color: var(--accent);
+    box-shadow: 0 4px 20px rgba(37, 99, 235, .09), 0 0 0 3px rgba(37, 99, 235, .08);
+  }
+  .composer-card textarea {
+    width: 100%; resize: none; min-height: 40px; max-height: 168px; padding: 4px 2px;
+    border: none; background: transparent; font-family: inherit; font-size: 14px;
+    color: var(--text); outline: none; overflow-y: auto; line-height: 1.55;
+  }
+  .composer-card textarea::placeholder { color: var(--muted-light); }
+  .composer-toolbar {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    margin-top: 4px; padding-top: 4px;
+  }
+  .composer-tools-left { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; min-width: 0; }
+  .tool-divider { width: 1px; height: 16px; background: var(--border); margin: 0 3px; }
+  .send-pill {
+    height: 32px; padding: 0 13px; border-radius: 9px; font-size: 12.5px;
+  }
+
+  /* Right Inspector */
+  .insp-header {
+    display: flex; align-items: center; justify-content: space-between;
+    border-bottom: 1px solid var(--border); background: var(--sidebar-bg);
+    padding: 0 8px 0 4px; height: 52px; flex-shrink: 0;
+  }
+  .tabs { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; }
   .tabs button {
-    flex: 1; padding: 10px 3px; border: none; background: transparent; cursor: pointer;
-    font-size: 11.5px; font-weight: 600; color: var(--muted); border-bottom: 2px solid transparent;
-    white-space: nowrap; transition: color .15s, background .15s;
+    padding: 6px 8px; border: none; background: transparent; cursor: pointer;
+    font-size: 12px; font-weight: 500; color: var(--muted); border-radius: 7px;
+    white-space: nowrap; transition: all .14s;
   }
-  .tabs button:hover { color: var(--text); }
-  .tabs button.active { color: var(--accent); border-bottom-color: var(--accent); background: var(--panel); }
+  .tabs button:hover { color: var(--text); background: rgba(226, 232, 240, .5); }
+  .tabs button.active {
+    color: var(--text); font-weight: 600; background: var(--panel);
+    box-shadow: var(--shadow-xs);
+  }
+  .tab-count {
+    font-size: 10.5px; color: var(--muted); background: var(--panel-2);
+    padding: 0 5px; border-radius: 99px; margin-left: 2px;
+  }
+  .tabs button.active .tab-count { background: var(--accent-soft); color: var(--accent); }
+
+  .insp-body { flex: 1; overflow-y: auto; padding: 14px; }
+  .sop-section {
+    border: 1px solid var(--border); border-radius: 11px; padding: 12px;
+    margin-bottom: 11px; background: var(--panel); box-shadow: var(--shadow-xs);
+  }
+  .sop-section h4 {
+    margin: 0 0 8px 0; font-size: 12.5px; font-weight: 600; color: var(--text);
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .fact-grid { display: flex; flex-wrap: wrap; gap: 5px; }
+  .hyp-row {
+    background: var(--panel-alt); border: 1px solid var(--border-subtle);
+    border-radius: 8px; padding: 8px 10px; margin-bottom: 7px;
+  }
+  .hyp-bar-bg { height: 4px; background: #e2e8f0; border-radius: 99px; margin-top: 6px; overflow: hidden; }
+  .hyp-bar-fill { height: 100%; background: var(--accent); border-radius: 99px; }
+  .hyp-row.damped { opacity: 0.76; border-style: dashed; }
+  .hyp-row.damped .hyp-bar-fill { background: var(--warn); }
+
+  .cite-card {
+    border: 1px solid var(--border); border-radius: 10px; padding: 11px 12px;
+    margin-bottom: 9px; background: var(--panel); box-shadow: var(--shadow-xs);
+    transition: border-color .15s, background .15s;
+  }
+  .cite-card.highlight { border-color: var(--accent); background: #f8fbff; box-shadow: 0 0 0 2px rgba(37,99,235,.12); }
+  .cite-card .chead {
+    font-size: 12px; font-weight: 600; color: var(--text);
+    display: flex; justify-content: space-between; align-items: flex-start; gap: 8px;
+  }
+  .cite-num-badge {
+    display: inline-flex; align-items: center; justify-content: center;
+    background: var(--accent-soft); color: var(--accent); border-radius: 5px;
+    padding: 0 6px; height: 18px; font-size: 11px; font-weight: 700; margin-right: 5px; flex-shrink: 0;
+  }
+  .cite-card .ctext { font-size: 12.5px; white-space: pre-wrap; color: var(--text-secondary); line-height: 1.6; }
+  .reader-box {
+    background: var(--panel-alt); border: 1px solid var(--border); border-radius: 8px;
+    padding: 11px; font-size: 12.5px; white-space: pre-wrap; max-height: 380px; overflow-y: auto;
+    color: var(--text-secondary); line-height: 1.65;
+  }
+  .note-form { display: flex; gap: 6px; margin-bottom: 10px; }
+  .note-form input {
+    flex: 1; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px;
+    font-size: 12.5px; background: var(--panel); outline: none;
+  }
+  .note-form input:focus { border-color: var(--accent); }
+  .note-item {
+    padding: 9px 11px; border: 1px solid var(--border); border-radius: 9px; margin-bottom: 7px;
+    background: var(--panel); font-size: 12.5px;
+  }
+  .note-item .ts { font-size: 11px; color: var(--muted-light); margin-bottom: 2px; }
+
   .qr-card {
     display: flex; gap: 14px; align-items: center; flex-wrap: wrap;
     background: linear-gradient(135deg, #f8fafc 0%, #eff6ff 100%);
@@ -240,7 +523,7 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
   }
   .qr-box {
     background: #fff; padding: 8px; border-radius: 10px; border: 1px solid var(--border);
-    box-shadow: var(--shadow-sm); line-height: 0; flex-shrink: 0;
+    box-shadow: var(--shadow-xs); line-height: 0; flex-shrink: 0;
   }
   .net-pills { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0 4px 0; }
   .net-pill {
@@ -248,71 +531,45 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
     border-radius: 999px; padding: 4px 10px; font-size: 11.5px; font-weight: 600; cursor: pointer;
   }
   .net-pill.active { background: var(--accent); color: #fff; border-color: var(--accent); }
-  .insp-body { flex: 1; overflow-y: auto; padding: 12px; }
-  .sop-section {
-    border: 1px solid var(--border); border-radius: 9px; padding: 10px 11px; margin-bottom: 10px; background: var(--panel-alt);
-  }
-  .sop-section h4 { margin: 0 0 7px 0; font-size: 12.5px; color: var(--text); display: flex; justify-content: space-between; }
-  .fact-grid { display: flex; flex-wrap: wrap; gap: 5px; }
-  .hyp-row {
-    background: var(--panel); border: 1px solid var(--border); border-radius: 7px; padding: 8px 9px; margin-bottom: 6px;
-  }
-  .hyp-bar-bg { height: 5px; background: #e2e8f0; border-radius: 99px; margin-top: 5px; overflow: hidden; }
-  .hyp-bar-fill { height: 100%; background: var(--accent); border-radius: 99px; }
-  .hyp-row.damped { opacity: 0.78; border-style: dashed; }
-  .hyp-row.damped .hyp-bar-fill { background: var(--warn); }
-  .cite-card {
-    border: 1px solid var(--border); border-radius: 8px; padding: 10px; margin-bottom: 9px; background: var(--panel-alt);
-  }
-  .cite-card.highlight { border-color: var(--accent); background: var(--accent-soft); }
-  .cite-card .chead {
-    font-size: 11.5px; font-weight: 600; color: var(--accent); font-family: ui-monospace, Consolas, monospace;
-    display: flex; justify-content: space-between; align-items: center; gap: 6px;
-  }
-  .cite-card .ctitle { font-size: 12px; color: var(--muted); margin: 4px 0; }
-  .cite-card .ctext { font-size: 12.5px; white-space: pre-wrap; color: var(--text); }
-  .reader-box {
-    background: var(--panel-alt); border: 1px solid var(--border); border-radius: 8px;
-    padding: 10px; font-size: 12.5px; white-space: pre-wrap; max-height: 360px; overflow-y: auto;
-  }
-  .note-form { display: flex; gap: 6px; margin-bottom: 10px; }
-  .note-form input { flex: 1; padding: 7px 9px; border: 1px solid var(--border); border-radius: 8px; font-size: 12.5px; }
-  .note-item {
-    padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 7px;
-    background: var(--panel-alt); font-size: 12.5px;
-  }
-  .note-item .ts { font-size: 11px; color: var(--muted); margin-bottom: 2px; }
+
+  /* Modals */
   .modal-mask {
-    position: fixed; inset: 0; background: rgba(15, 23, 42, 0.48); backdrop-filter: blur(3px);
+    position: fixed; inset: 0; background: rgba(15, 23, 42, 0.42); backdrop-filter: blur(3px);
     display: none; align-items: center; justify-content: center; z-index: 50;
   }
   .modal-mask.open { display: flex; }
   .modal {
-    background: var(--panel); border-radius: 14px; width: 600px; max-width: 94vw;
-    max-height: 90vh; overflow-y: auto; padding: 20px 22px;
-    box-shadow: 0 24px 60px rgba(15,23,42,.24); border: 1px solid rgba(226,232,240,.8);
+    background: var(--panel); border-radius: 15px; width: 580px; max-width: 94vw;
+    max-height: 90vh; overflow-y: auto; padding: 22px 24px;
+    box-shadow: 0 24px 60px rgba(15,23,42,.20); border: 1px solid var(--border);
   }
-  .modal h3 { margin: 0 0 12px 0; font-size: 16px; }
-  .field { margin-bottom: 11px; }
-  .field label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
+  .modal h3 { margin: 0 0 12px 0; font-size: 16px; font-weight: 700; letter-spacing: -0.01em; }
+  .field { margin-bottom: 12px; }
+  .field label { display: block; font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-bottom: 5px; }
   .field input[type="text"], .field input[type="password"], .field input[type="number"], .field select, .field textarea {
-    width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; font-size: 13px; font-family: inherit;
+    width: 100%; padding: 8px 11px; border: 1px solid var(--border); border-radius: 8px;
+    font-size: 13px; font-family: inherit; outline: none; transition: border-color .15s;
   }
+  .field input:focus, .field select:focus, .field textarea:focus { border-color: var(--accent); }
   .key-masked { -webkit-text-security: disc; text-security: disc; }
   .field.row { display: flex; align-items: center; gap: 8px; }
   .field.row label { margin: 0; color: var(--text); font-weight: 500; }
-  .modal-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
-  .hint { font-size: 12px; color: var(--muted); margin-top: 4px; }
-  .spinner { display: inline-block; width: 13px; height: 13px; border: 2px solid #cbd5e1; border-top-color: var(--accent); border-radius: 50%; animation: spin .7s linear infinite; vertical-align: middle; margin-right: 6px; }
+  .modal-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+  .hint { font-size: 12px; color: var(--muted); margin-top: 4px; line-height: 1.5; }
+  .spinner {
+    display: inline-block; width: 13px; height: 13px; border: 2px solid #cbd5e1;
+    border-top-color: var(--accent); border-radius: 50%; animation: spin .7s linear infinite;
+    vertical-align: middle; margin-right: 6px;
+  }
   @keyframes spin { to { transform: rotate(360deg); } }
   .drop-overlay {
-    position: fixed; inset: 0; background: rgba(37, 99, 235, 0.14); backdrop-filter: blur(2px);
+    position: fixed; inset: 0; background: rgba(37, 99, 235, 0.10); backdrop-filter: blur(2px);
     display: none; align-items: center; justify-content: center; z-index: 80; pointer-events: none;
   }
   .drop-overlay.active { display: flex; }
   .drop-box {
-    background: var(--panel); border: 2.5px dashed var(--accent); border-radius: 16px;
-    padding: 36px 52px; text-align: center; box-shadow: 0 18px 40px rgba(37,99,235,.18);
+    background: var(--panel); border: 2px dashed var(--accent); border-radius: 16px;
+    padding: 36px 52px; text-align: center; box-shadow: var(--shadow-pop);
   }
   .toast-wrap {
     position: fixed; right: 20px; bottom: 20px; z-index: 90;
@@ -320,38 +577,30 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
   }
   .toast {
     background: #0f172a; color: #fff; padding: 9px 14px; border-radius: 9px;
-    font-size: 12.5px; box-shadow: 0 8px 24px rgba(0,0,0,.22); max-width: 360px;
-    animation: fadeIn .18s ease;
+    font-size: 12.5px; box-shadow: 0 8px 24px rgba(0,0,0,.18); max-width: 360px;
+    animation: fadeIn .16s ease;
   }
   .toast.ok { background: #15803d; }
-  .toast.error { background: #b91c1c; }
-  @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+  .toast.error { background: #dc2626; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+
   .mobile-nav {
     display: none;
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
-    background: var(--panel); border-top: 1px solid var(--border);
-    padding: 6px 4px calc(6px + env(safe-area-inset-bottom, 0px)) 4px;
+    background: rgba(255,255,255,.96); backdrop-filter: blur(8px); border-top: 1px solid var(--border);
+    padding: 5px 6px calc(5px + env(safe-area-inset-bottom, 0px)) 6px;
     grid-template-columns: repeat(4, 1fr); gap: 4px;
   }
   .mobile-nav button {
     border: none; background: transparent; color: var(--muted);
-    font-size: 11.5px; font-weight: 600; padding: 6px 4px; border-radius: 8px;
-    display: flex; flex-direction: column; align-items: center; gap: 2px; cursor: pointer;
+    font-size: 11px; font-weight: 600; padding: 6px 4px; border-radius: 8px;
+    display: flex; flex-direction: column; align-items: center; gap: 3px; cursor: pointer;
   }
   .mobile-nav button.active { color: var(--accent); background: var(--accent-soft); }
-  .shop-chips {
-    max-width: 840px; margin: 0 auto 6px auto; display: flex; gap: 5px;
-    overflow-x: auto; padding-bottom: 2px; scrollbar-width: none;
-  }
-  .shop-chips::-webkit-scrollbar { display: none; }
-  .shop-chip {
-    flex-shrink: 0; border: 1px solid var(--border); background: var(--panel-alt);
-    color: var(--text); border-radius: 999px; padding: 3px 10px; font-size: 11.5px; cursor: pointer;
-  }
-  .shop-chip:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+
   @media (max-width: 1120px) and (min-width: 901px) {
-    .app { grid-template-columns: 220px 1fr; }
-    .inspector { display: none; }
+    .app { grid-template-columns: 232px 1fr 340px; }
+    .app.inspector-collapsed { grid-template-columns: 232px 1fr 0px; }
   }
   @media (max-width: 900px) {
     .app { display: block; height: calc(100vh - 58px - env(safe-area-inset-bottom, 0px)); }
@@ -361,9 +610,10 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
     .app[data-mobile-pane="inspector"] .inspector { display: flex; }
     .app[data-mobile-pane="cases"] .sidebar { display: flex; }
     .mobile-nav { display: grid; }
-    .topbar { padding: 8px 10px; }
-    .chat-scroll, .search-pane { padding: 12px 12px; }
-    .composer { padding: 8px 10px; }
+    .topbar { padding: 0 12px; height: 48px; }
+    .chat-scroll, .search-pane { padding: 14px 14px; }
+    .composer { padding: 6px 10px 10px 10px; }
+    .sample-grid { grid-template-columns: 1fr; }
     #toggleInspectorBtn { display: none; }
   }
 </style>
@@ -371,40 +621,80 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
 <body>
 <div class="drop-overlay" id="dropOverlay">
   <div class="drop-box">
-    <div style="font-size:30px;margin-bottom:8px;">📎</div>
-    <div style="font-size:16px;font-weight:700;color:var(--accent);">松开鼠标，立即解析并挂载到当前病例</div>
-    <div class="hint" style="margin-top:6px;">支持 Excel 叠构表 (.xlsx/.xls)、PDF 规格书、Word、CSV、TXT 与截图</div>
+    <div style="color:var(--accent);margin-bottom:8px;">
+      <svg class="ico ico-lg" style="width:32px;height:32px;" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+    </div>
+    <div style="font-size:15.5px;font-weight:700;color:var(--text);">松开鼠标，解析并挂载到当前专案</div>
+    <div class="hint" style="margin-top:5px;">支持 Excel 叠构表 (.xlsx/.xls)、PDF 规格书、Word、CSV 与现场照片</div>
   </div>
 </div>
 <div class="toast-wrap" id="toastWrap"></div>
 
-<div class="app" id="appRoot" data-mobile-pane="chat">
+<div class="app inspector-collapsed" id="appRoot" data-mobile-pane="chat">
   <aside class="sidebar">
     <div class="brand">
-      <h1><span>PCB 压合排查工作台</span><span class="badge">2.0</span></h1>
-      <div class="sub" id="catalogInfo">正在连接本机服务…</div>
+      <div class="brand-row">
+        <span class="brand-logo">
+          <svg class="ico" viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+        </span>
+        <h1>PCB 压合排查工作台</h1>
+      </div>
+      <div class="sub"><span class="status-dot"></span><span id="catalogInfo">正在连接本机服务…</span></div>
     </div>
+
     <div class="side-actions">
-      <div style="display:flex; gap:6px;">
-        <button class="btn primary" style="flex:1" id="newCaseBtn">+ 新建病例</button>
-        <button class="btn" id="refreshCasesBtn" title="刷新病例列表">↻</button>
+      <button class="btn new-case-btn" id="newCaseBtn">
+        <svg class="ico" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        <span>新建排查专案</span>
+      </button>
+      <div class="side-search-wrap">
+        <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input type="text" class="side-search" id="caseFilterInput" placeholder="筛选专案…" />
+        <button type="button" class="side-refresh-btn" id="refreshCasesBtn" title="刷新列表">
+          <svg class="ico" style="width:13px;height:13px;" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+        </button>
       </div>
-      <input type="text" class="side-search" id="caseFilterInput" placeholder="搜索病例编号或标题…" />
     </div>
+
     <div class="case-list" id="caseList"></div>
-    <div class="side-footer">
-      <button class="btn" id="openSettingsBtn">⚙ 模型渠道与脱敏配置</button>
-      <div style="display:flex; gap:5px;">
-        <button class="btn sm" style="flex:1;" id="openDoctorBtn">🩺 自检</button>
-        <button class="btn sm" style="flex:1;" id="openMcpInfoBtn">🔌 MCP</button>
-        <button class="btn sm" style="flex:1;" id="openMobileBtn" title="查看车间手机端局域网接入地址">📱 手机</button>
-        <button class="btn sm" style="flex:1;" id="createShortcutBtn" title="在桌面生成无黑框快捷方式">🖥 图标</button>
-      </div>
-      <label style="display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted);cursor:pointer;padding:2px 2px;" title="勾选后关闭窗口仍保持本机 HTTP / MCP 端点在线">
-        <input type="checkbox" id="keepAliveChk" />
-        <span>关窗后后台常驻 (MCP)</span>
+
+    <!-- Clean Popover Menu for Low-Frequency System Operations -->
+    <div class="more-popover" id="sideMoreMenu">
+      <button type="button" class="menu-item" id="openDoctorBtn">
+        <svg class="ico" viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+        <span>运行自检与索引管理</span>
+      </button>
+      <button type="button" class="menu-item" id="openMcpInfoBtn">
+        <svg class="ico" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+        <span>MCP 客户端接入配置</span>
+      </button>
+      <button type="button" class="menu-item" id="createShortcutBtn">
+        <svg class="ico" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+        <span>生成桌面快捷图标</span>
+      </button>
+      <div class="menu-divider"></div>
+      <label class="menu-item" style="cursor:pointer;" title="勾选后关闭窗口仍保持本机 HTTP / MCP 端点在线">
+        <input type="checkbox" id="keepAliveChk" style="margin:0;" />
+        <span>关窗后保持后台常驻</span>
       </label>
-      <button class="btn sm danger" id="shutdownBtn" title="停止本机后台工作台服务">⏻ 退出工作台服务</button>
+      <div class="menu-divider"></div>
+      <button type="button" class="menu-item danger" id="shutdownBtn">
+        <svg class="ico" viewBox="0 0 24 24"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+        <span>停止本机后台服务</span>
+      </button>
+    </div>
+
+    <div class="side-footer">
+      <button type="button" class="side-model-btn" id="openSettingsBtn" title="配置模型网关与脱敏策略">
+        <span class="status-dot" id="sideModelDot"></span>
+        <span class="side-model-name" id="sideModelLabel">模型网关配置</span>
+      </button>
+      <button type="button" class="icon-btn" id="openMobileBtn" title="车间手机 / 平板扫码接入">
+        <svg class="ico" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+      </button>
+      <button type="button" class="icon-btn" id="moreMenuBtn" title="更多系统工具与服务管理">
+        <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/><circle cx="5" cy="12" r="1.5"/></svg>
+      </button>
     </div>
   </aside>
 
@@ -412,23 +702,35 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
     <header class="topbar">
       <div class="topbar-left">
         <div class="seg" role="group" aria-label="工作台视图">
-          <button id="viewChatBtn" class="active">💬 排查</button>
-          <button id="viewSearchBtn" title="快捷键 Ctrl+K">🔍 直查</button>
+          <button id="viewChatBtn" class="active">
+            <svg class="ico" style="width:13.5px;height:13.5px;" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            <span>排查对话</span>
+          </button>
+          <button id="viewSearchBtn" title="快捷键 Ctrl+K">
+            <svg class="ico" style="width:13.5px;height:13.5px;" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <span>库内直查</span>
+            <span class="kbd-hint">Ctrl K</span>
+          </button>
         </div>
-        <input type="text" class="topbar-title-input" id="activeCaseTitleInput" value="临时会话" readonly title="选中病例后点击此处可直接改名" />
-        <span class="badge" id="profileBadge" style="cursor:pointer;" title="点击切换或配置模型渠道">检测配置…</span>
+        <span class="topbar-sep">/</span>
+        <input type="text" class="topbar-title-input" id="activeCaseTitleInput" value="当前临时对话" readonly title="选中专案后点击此处可直接改名" />
       </div>
       <div class="topbar-right">
-        <button class="btn sm" id="openCalcBtn" title="压合树脂填充估算、叠构对称性检查与历史板材参数直查">🧮 压合计算</button>
-        <button class="btn sm primary" id="promoteCaseBtn" style="display:none;" title="把当前临时对话保存为正式病例">💾 存为病例</button>
-        <button class="btn sm" id="exportReportBtn" style="display:none;">📄 MD</button>
-        <button class="btn sm" id="print8dBtn" style="display:none;">🖨 8D 报告</button>
-        <div class="seg" id="chatModeControls" role="group" aria-label="引擎模式">
-          <button id="modeAgentBtn" class="active">脱敏 Agent</button>
-          <button id="modeLocalBtn">纯本地</button>
-        </div>
-        <button class="btn sm" id="clearHistoryBtn" title="清空记忆上下文（保留历史展示记录）">清空上下文</button>
-        <button class="btn sm" id="toggleInspectorBtn" title="展开/收起右侧辅助栏">◧</button>
+        <button class="btn sm ghost" id="openCalcBtn" title="压后介质厚估算、叠构对称性检查与同板材参数直查">
+          <svg class="ico" viewBox="0 0 24 24"><rect x="4" y="2" width="16" height="20" rx="2"/><line x1="8" y1="6" x2="16" y2="6"/><line x1="8" y1="11" x2="10" y2="11"/><line x1="14" y1="11" x2="16" y2="11"/><line x1="8" y1="16" x2="10" y2="16"/><line x1="14" y1="16" x2="16" y2="16"/></svg>
+          <span>工艺计算</span>
+        </button>
+        <button class="btn sm primary" id="promoteCaseBtn" style="display:none;" title="把当前临时对话保存为正式排查专案">存为专案</button>
+        <button class="btn sm ghost" id="exportReportBtn" style="display:none;" title="导出 Markdown 记录">导出 MD</button>
+        <button class="btn sm" id="print8dBtn" style="display:none;" title="打开 A4 打印级 8D 异常排查报告">
+          <svg class="ico" style="width:14px;height:14px;" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+          <span>8D 报告</span>
+        </button>
+        <button class="btn sm ghost" id="clearHistoryBtn" style="display:none;" title="清空多轮记忆上下文（保留界面展示记录）">清空记忆</button>
+        <button class="btn sm ghost" id="toggleInspectorBtn" title="展开/收起右侧排查看板与引用原文">
+          <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/></svg>
+          <span>看板与依据</span>
+        </button>
       </div>
     </header>
 
@@ -436,7 +738,7 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
 
     <section class="search-pane" id="searchPane">
       <form class="search-bar" id="searchForm">
-        <input type="text" id="searchInput" placeholder="输入关键词毫秒级直查 7.8 万篇本地邮件、案例、叠构表、附件（Ctrl+K 快速切换）…" />
+        <input type="text" id="searchInput" placeholder="输入关键词毫秒级直查 7.8 万篇本地邮件、案例、叠构表、附件（Ctrl+K 切换）…" />
         <select id="searchDocType">
           <option value="">全部类型</option>
           <option value="CASE">CASE 案例</option>
@@ -448,38 +750,62 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
         <button class="btn primary" type="submit">检索</button>
       </form>
       <div class="search-results" id="searchResults">
-        <div class="hint" style="text-align:center; padding:30px;">不经过大模型，0.1 秒直接检索本地只读 Catalog，点击任意结果可在右侧阅读完整正文、关联附件与相似案例。</div>
+        <div class="hint" style="text-align:center; padding:36px;">不经过大模型，毫秒级直查本机只读 Catalog；点击任意结果可在右侧阅读完整原文与关联附件。</div>
       </div>
     </section>
 
     <footer class="composer" id="composerBar">
-      <div id="caseFilesBar" style="max-width:840px;margin:0 auto 7px auto;display:none;flex-wrap:wrap;gap:6px;align-items:center;"></div>
-      <div class="shop-chips" id="shopChips">
-        <button type="button" class="shop-chip" data-insert="压合后板边出现白斑，">+ 板边白斑</button>
-        <button type="button" class="shop-chip" data-insert="压合后出现分层起泡，">+ 分层起泡</button>
-        <button type="button" class="shop-chip" data-insert="真空曲线正常，">+ 真空正常</button>
-        <button type="button" class="shop-chip" data-insert="局部缺胶流胶异常，">+ 缺胶/流胶</button>
-        <button type="button" class="shop-chip" data-insert="板件翘曲超标，">+ 翘曲变形</button>
-        <button type="button" class="shop-chip" data-insert="怎么排查？">+ 怎么排查？</button>
-      </div>
-      <div class="composer-inner">
-        <input type="file" id="caseFileInput" style="display:none;" accept=".xlsx,.xlsm,.xls,.pdf,.docx,.pptx,.csv,.txt,.md,.png,.jpg,.jpeg" />
-        <input type="file" id="cameraSnapInput" style="display:none;" accept="image/*" capture="environment" />
-        <button class="btn" id="cameraSnapBtn" style="height:44px;padding:0 10px;" title="车间手机拍照直传（压机屏/叠构单/板面异常）">📷</button>
-        <button class="btn" id="uploadFileBtn" style="height:44px;padding:0 10px;" title="点击或直接拖拽 Excel/PDF/规格书到窗口">📎</button>
-        <textarea id="questionInput" rows="1" placeholder="描述压合异常、点上方快捷标签，或拍照/拖入文件…"></textarea>
-        <button class="btn primary" id="sendBtn" style="height:44px; padding:0 16px;">发送</button>
+      <div class="composer-wrap">
+        <div class="shop-chips" id="shopChips">
+          <button type="button" class="shop-chip" data-insert="压合后板边出现白斑，">+ 板边白斑</button>
+          <button type="button" class="shop-chip" data-insert="压合后出现分层起泡，">+ 分层起泡</button>
+          <button type="button" class="shop-chip" data-insert="真空曲线正常，">+ 真空正常</button>
+          <button type="button" class="shop-chip" data-insert="局部缺胶流胶异常，">+ 缺胶/流胶</button>
+          <button type="button" class="shop-chip" data-insert="板件翘曲超标，">+ 翘曲变形</button>
+          <button type="button" class="shop-chip" data-insert="怎么排查？">+ 怎么排查？</button>
+        </div>
+        <div class="composer-card">
+          <div id="caseFilesBar" style="margin:0 0 6px 0;padding-bottom:6px;border-bottom:1px solid var(--border-subtle);display:none;flex-wrap:wrap;gap:6px;align-items:center;"></div>
+          <textarea id="questionInput" rows="1" placeholder="描述压合异常现象、工艺参数，或直接拖入叠构表 / PDF 规格书…"></textarea>
+          <div class="composer-toolbar">
+            <div class="composer-tools-left">
+              <input type="file" id="caseFileInput" style="display:none;" accept=".xlsx,.xlsm,.xls,.pdf,.docx,.pptx,.csv,.txt,.md,.png,.jpg,.jpeg" />
+              <input type="file" id="cameraSnapInput" style="display:none;" accept="image/*" capture="environment" />
+              <button type="button" class="icon-btn" id="uploadFileBtn" title="上传或拖拽 Excel 叠构表 / PDF 规格书 / 截图">
+                <svg class="ico" viewBox="0 0 24 24"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+              </button>
+              <button type="button" class="icon-btn" id="cameraSnapBtn" title="现场拍照识别（压机屏 / 板面异常 / 叠构单）">
+                <svg class="ico" viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+              </button>
+              <span class="tool-divider"></span>
+              <div class="seg" id="chatModeControls" role="group" aria-label="引擎模式">
+                <button type="button" id="modeAgentBtn" class="active">脱敏推理</button>
+                <button type="button" id="modeLocalBtn">纯本地</button>
+              </div>
+              <span class="badge" id="profileBadge" style="cursor:pointer;" title="点击配置或切换模型网关">检测中…</span>
+            </div>
+            <button type="button" class="btn primary send-pill" id="sendBtn">
+              <span>发送</span>
+              <svg class="ico" style="width:13.5px;height:13.5px;" viewBox="0 0 24 24"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+            </button>
+          </div>
+        </div>
       </div>
     </footer>
   </main>
 
   <aside class="inspector">
-    <div class="tabs">
-      <button class="active" id="tabSop">SOP 看板</button>
-      <button id="tabRca">🐟 D4 根因</button>
-      <button id="tabCitations">引用 (<span id="citeCount">0</span>)</button>
-      <button id="tabReader">原文阅读</button>
-      <button id="tabNotes">备注 (<span id="noteCount">0</span>)</button>
+    <div class="insp-header">
+      <div class="tabs">
+        <button class="active" id="tabSop">看板</button>
+        <button id="tabCitations">引用<span class="tab-count" id="citeCount">0</span></button>
+        <button id="tabReader">原文</button>
+        <button id="tabRca">D4 根因</button>
+        <button id="tabNotes">备注<span class="tab-count" id="noteCount">0</span></button>
+      </div>
+      <button type="button" class="icon-btn" id="closeInspectorBtn" title="收起侧栏">
+        <svg class="ico" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
     </div>
     <div class="insp-body" id="inspectorBody"></div>
   </aside>
@@ -487,10 +813,22 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
 
 <!-- Mobile Bottom Navigation -->
 <nav class="mobile-nav" id="mobileNav">
-  <button type="button" class="active" data-mpane="chat"><span>💬</span><span>排查</span></button>
-  <button type="button" data-mpane="inspector"><span>📋</span><span>SOP/原文</span></button>
-  <button type="button" data-mpane="search"><span>🔍</span><span>直查</span></button>
-  <button type="button" data-mpane="cases"><span>📁</span><span>病例</span></button>
+  <button type="button" class="active" data-mpane="chat">
+    <svg class="ico" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+    <span>排查</span>
+  </button>
+  <button type="button" data-mpane="inspector">
+    <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="9" x2="15" y2="9"/><line x1="9" y1="13" x2="15" y2="13"/></svg>
+    <span>看板/依据</span>
+  </button>
+  <button type="button" data-mpane="search">
+    <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+    <span>直查</span>
+  </button>
+  <button type="button" data-mpane="cases">
+    <svg class="ico" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+    <span>专案</span>
+  </button>
 </nav>
 
 <!-- Lamination & Stackup Calculator Modal -->
@@ -806,11 +1144,27 @@ const state = {
 };
 
 const SAMPLES = [
-  '8层板 IT-180A 压合后板边出现白斑，真空曲线正常，怎么排查？',
-  '压合后板边分层和起泡怎么区分排查方向？',
-  'Tg 和 Td 在材料表里分别指什么？Tg 能否直接当作卸压温度？',
-  '本地知识库有多少文档？',
+  { tag: '缺陷排查', text: '8层板 IT-180A 压合后板边出现白斑，真空曲线正常，怎么排查？' },
+  { tag: '现象辨析', text: '压合后板边分层和起泡怎么区分排查方向？' },
+  { tag: '材料规范', text: 'Tg 和 Td 在材料表里分别指什么？Tg 能否直接当作卸压温度？' },
+  { tag: '知识库概览', text: '本地知识库有多少文档？' },
 ];
+
+const ROUTE_LABELS = {
+  defect_diagnosis: '异常诊断',
+  knowledge_qa: '工艺问答',
+  material_selection: '材料选型',
+  catalog_stats: '库内统计',
+  document_lookup: '档案调阅',
+  out_of_scope: '范围提示',
+};
+
+const MODE_LABELS = {
+  llm_synthesized: '受控脱敏推理',
+  agent_loop: '多步查证推理',
+  deterministic: '本地确定性回答',
+  deterministic_fallback: '离线原文直出',
+};
 
 const FACT_LABELS = {
   stage: '工序阶段', location: '发生位置', material: '板材型号', stackup: '层数/叠构',
@@ -973,8 +1327,9 @@ async function api(path, opts = {}) {
 async function loadHealthAndProfile() {
   try {
     state.health = await api('/api/health');
-    document.getElementById('catalogInfo').textContent =
-      `版本 ${state.health.catalog_version || 'unknown'} · 工具箱=${state.health.toolset}`;
+    const infoEl = document.getElementById('catalogInfo');
+    infoEl.textContent = '7.8万+ 本地知识库就绪';
+    infoEl.title = `Catalog ${state.health.catalog_version || 'unknown'} · toolset=${state.health.toolset}`;
     const ka = document.getElementById('keepAliveChk');
     if (ka) ka.checked = !!state.health.keep_alive;
     state.profile = await api('/api/profile');
@@ -987,14 +1342,23 @@ async function loadHealthAndProfile() {
 
 function updateProfileBadge() {
   const badge = document.getElementById('profileBadge');
+  const sideLabel = document.getElementById('sideModelLabel');
+  const sideDot = document.getElementById('sideModelDot');
   const p = state.profile || {};
   const ch = p.active_profile || 'default';
-  if (p.PCB_ALLOW_CLOUD_EGRESS && (p.has_api_key || p.PCB_ALLOW_LOCALHOST_HTTP) && p.PCB_LLM_MODEL) {
+  const online = Boolean(p.PCB_ALLOW_CLOUD_EGRESS && (p.has_api_key || p.PCB_ALLOW_LOCALHOST_HTTP) && p.PCB_LLM_MODEL);
+  if (online) {
     badge.className = 'badge ok';
-    badge.textContent = `渠道 [${ch}] · ${p.PCB_LLM_MODEL}`;
+    badge.textContent = p.PCB_LLM_MODEL;
+    badge.title = `当前渠道: ${ch} · 模型: ${p.PCB_LLM_MODEL}（点击修改）`;
+    if (sideLabel) sideLabel.textContent = `${p.PCB_LLM_MODEL}`;
+    if (sideDot) sideDot.style.background = '#10b981';
   } else {
-    badge.className = 'badge warn';
-    badge.textContent = `渠道 [${ch}] · 纯本地离线`;
+    badge.className = 'badge';
+    badge.textContent = '纯本地离线';
+    badge.title = `当前渠道 [${ch}] 未配置外部模型，运行于 100% 本地模式（点击配置）`;
+    if (sideLabel) sideLabel.textContent = '配置模型网关';
+    if (sideDot) sideDot.style.background = '#f59e0b';
   }
 }
 
@@ -1041,36 +1405,45 @@ function renderCaseList() {
   list.innerHTML = '';
   const kw = state.caseFilter.trim().toLowerCase();
 
-  if (!kw || '临时会话'.includes(kw)) {
+  if (!kw || '当前临时对话 临时会话'.includes(kw)) {
     const ep = document.createElement('div');
     ep.className = 'case-item' + (!state.activeCaseId ? ' active' : '');
-    ep.innerHTML = `<div class="cid"><span>临时会话</span><span>${state.ephemeralTurns.length}轮</span></div>
-                    <div class="ctitle">随时可一键转存为正式病例</div>`;
+    const epCount = state.ephemeralTurns.length ? `<span style="font-weight:400;color:var(--muted);font-size:11px;">${state.ephemeralTurns.length} 轮</span>` : '';
+    ep.innerHTML = `<div class="cid"><span>当前临时对话</span>${epCount}</div>
+                    <div class="ctitle">快速问答，可随时转存为专案</div>`;
     ep.onclick = () => selectCase(null);
     list.appendChild(ep);
   }
 
-  for (const item of state.allCases) {
+  const filtered = state.allCases.filter(item => {
     const hay = `${item.case_id} ${item.title || ''}`.toLowerCase();
-    if (kw && !hay.includes(kw)) continue;
+    return !kw || hay.includes(kw);
+  });
+
+  if (filtered.length) {
+    const sec = document.createElement('div');
+    sec.className = 'case-section-label';
+    sec.textContent = `历史排查专案 (${filtered.length})`;
+    list.appendChild(sec);
+  }
+
+  for (const item of filtered) {
     const el = document.createElement('div');
     el.className = 'case-item' + (state.activeCaseId === item.case_id ? ' active' : '');
-    const meta = item.attachments ? `${item.turns}轮·📎${item.attachments}` : `${item.turns}轮`;
+    const primaryTitle = (item.title && item.title !== item.case_id) ? item.title : item.case_id;
+    const metaParts = [`${item.turns || 0} 轮`];
+    if (item.attachments) metaParts.push(`${item.attachments} 附件`);
     el.innerHTML = `<div class="cid">
-        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(item.case_id)}</span>
-        <span style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
-          <span style="font-weight:400;color:var(--muted);font-size:11px;">${meta}</span>
-          <button type="button" class="case-del-btn" data-del="${esc(item.case_id)}" title="删除病例">×</button>
-        </span>
+        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(primaryTitle)}">${esc(primaryTitle)}</span>
+        <button type="button" class="case-del-btn" data-del="${esc(item.case_id)}" title="删除专案">×</button>
       </div>
-      <div class="ctitle">${esc(item.title || item.case_id)}</div>`;
+      <div class="ctitle">${esc(metaParts.join(' · '))}</div>`;
     el.onclick = (e) => {
       if (e.target.closest('.case-del-btn')) return;
       selectCase(item.case_id);
     };
     const delBtn = el.querySelector('.case-del-btn');
     delBtn.addEventListener('mousedown', (e) => {
-      // Prevent activeCaseTitleInput blur from racing and recreating the case before click
       e.preventDefault();
       e.stopPropagation();
     });
@@ -1091,7 +1464,7 @@ function renderCaseList() {
       delBtn.disabled = true;
       try {
         await api(`/api/cases/${encodeURIComponent(item.case_id)}/delete`, { method: 'POST', body: '{}' });
-        showToast(`已删除病例 ${item.case_id}`, 'ok');
+        showToast(`已删除专案 ${primaryTitle}`, 'ok');
         if (state.activeCaseId === item.case_id) await selectCase(null);
         else await loadCases();
       } catch (err) {
@@ -1113,11 +1486,15 @@ async function loadCases() {
 function syncTopbarActions() {
   const titleInput = document.getElementById('activeCaseTitleInput');
   const hasCase = !!state.activeCaseId;
+  const turnsCount = currentTurns().length;
   document.getElementById('exportReportBtn').style.display = hasCase ? 'inline-flex' : 'none';
   document.getElementById('print8dBtn').style.display = hasCase ? 'inline-flex' : 'none';
   document.getElementById('promoteCaseBtn').style.display = (!hasCase && state.ephemeralTurns.length > 0) ? 'inline-flex' : 'none';
+  document.getElementById('clearHistoryBtn').style.display = turnsCount > 0 ? 'inline-flex' : 'none';
+  const chips = document.getElementById('shopChips');
+  if (chips) chips.style.display = turnsCount === 0 ? 'flex' : 'none';
   titleInput.readOnly = !hasCase;
-  titleInput.value = hasCase ? (state.activeCase.title || state.activeCase.case_id) : '临时会话';
+  titleInput.value = hasCase ? (state.activeCase.title || state.activeCase.case_id) : '当前临时对话';
 }
 
 async function selectCase(caseId) {
@@ -1201,13 +1578,22 @@ function syncLastTurnInspector() {
 function renderChat() {
   const box = document.getElementById('chatScroll');
   const turns = currentTurns();
+  const chips = document.getElementById('shopChips');
+  if (chips) chips.style.display = (!turns.length && !state.sending) ? 'flex' : 'none';
+
   if (!turns.length && !state.sending) {
     box.innerHTML = `
       <div class="empty-state">
-        <h2>PCB 压合知识库与受控排查数字员工</h2>
-        <p>直接输入现象或将 Excel 叠构表 / PDF 规格书拖入窗口；每条结论均可一键核对原文出处。</p>
+        <div class="hero-icon">
+          <svg class="ico ico-lg" viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+        </div>
+        <h2>压合工艺智能排障与知识检索</h2>
+        <p>基于 7.8 万+ 本机离线工艺档案，支持拖入叠构表 / PDF 规格书，每条依据均可溯源原文</p>
         <div class="sample-grid">
-          ${SAMPLES.map(q => `<button type="button" class="sample-chip" data-sample="${esc(q)}">${esc(q)}</button>`).join('')}
+          ${SAMPLES.map(item => `<button type="button" class="sample-chip" data-sample="${esc(item.text)}">
+            <span class="sample-tag">${esc(item.tag)}</span>
+            <span class="sample-text">${esc(item.text)}</span>
+          </button>`).join('')}
         </div>
       </div>`;
     box.querySelectorAll('.sample-chip').forEach(btn => {
@@ -1230,8 +1616,8 @@ function renderChat() {
     a.className = 'msg assistant';
     const trace = turn.agent_trace || [];
     const traceHtml = trace.length
-      ? `<details style="margin-top:8px;"><summary style="cursor:pointer;font-size:12px;color:var(--muted);">查证轨迹（${trace.length} 次只读工具调用）</summary>
-         <div class="trace-box">${trace.map(t => `${esc(t.tool)} · ${esc(t.status)} · +${t.evidence_added || 0}摘录 · ${t.elapsed_ms || 0}ms`).join('<br/>')}</div></details>`
+      ? `<details style="margin-top:8px;"><summary style="cursor:pointer;font-size:11.5px;color:var(--muted-light);user-select:none;">查看检索与核验轨迹（${trace.length} 步）</summary>
+         <div class="trace-box">${trace.map(t => `${esc(t.tool)} · ${esc(t.status)} · +${t.evidence_added || 0} 条摘录 · ${t.elapsed_ms || 0}ms`).join('<br/>')}</div></details>`
       : '';
 
     const quickPrompts = [
@@ -1239,44 +1625,48 @@ function renderChat() {
       ...(turn.missing_information || []).map(m => typeof m === 'string' ? m : (m.prompt || '')),
     ].filter(Boolean).slice(0, 4);
     const chipsHtml = (idx === turns.length - 1 && quickPrompts.length)
-      ? `<div style="margin-top:10px;display:flex;flex-wrap:wrap;gap:6px;">
-           <span style="font-size:11.5px;color:var(--muted);align-self:center;">快捷补录追问：</span>
+      ? `<div style="margin-top:12px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+           <span style="font-size:11.5px;color:var(--muted);">补充现场观测：</span>
            ${quickPrompts.map(p => `<button type="button" class="quick-chip" data-followup="${esc(p)}">+ ${esc(p.slice(0, 28))}${p.length > 28 ? '…' : ''}</button>`).join('')}
          </div>`
       : '';
 
-    const badges = [
-      `${turn.route || '-'}`,
-      `${turn.answer_mode || '-'}`,
-      `出境:${turn.data_egress || 'none'}`,
-    ];
-    if (turn.elapsed_ms) badges.push(`${(turn.elapsed_ms / 1000).toFixed(1)}s`);
-    if (turn.total_tokens) badges.push(`${turn.total_tokens} tok`);
-    if (turn.fallback_reason) badges.push(`回退:${turn.fallback_reason}`);
+    const metaParts = [];
+    if (turn.route) metaParts.push(ROUTE_LABELS[turn.route] || turn.route);
+    if (turn.answer_mode) metaParts.push(MODE_LABELS[turn.answer_mode] || turn.answer_mode);
+    const citLen = (turn.citations || []).length;
+    if (citLen > 0) metaParts.push(`${citLen} 条原文依据`);
+    if (turn.elapsed_ms) metaParts.push(`${(turn.elapsed_ms / 1000).toFixed(1)}s`);
 
     const recalled = turn.recalled_experience || [];
     const recallHtml = recalled.length
-      ? `<div style="margin-bottom:10px;padding:9px 11px;border-radius:8px;background:var(--warn-bg);border:1px solid #fcd34d;font-size:12.5px;">
-           <div style="font-weight:700;color:var(--warn);margin-bottom:4px;">📌 本机已验证历史经验参考（自动召回 ${recalled.length} 条）</div>
-           ${recalled.map(rec => `<div style="margin-top:4px;">
-             <strong>${rec.source === 'case_note' ? '历史病例 ' + esc(rec.ref_id) : esc(rec.title)}</strong>：${esc(rec.summary)}
-             ${rec.source === 'case_note' ? ` <button type="button" class="btn sm open-recalled-case" data-cid="${esc(rec.ref_id)}">打开病例</button>` : ''}
+      ? `<div style="margin-bottom:12px;padding:10px 12px;border-radius:10px;background:var(--warn-bg);border:1px solid #fde68a;font-size:12.5px;">
+           <div style="font-weight:600;color:var(--warn);margin-bottom:4px;">已匹配本机历史实战经验（${recalled.length} 条）</div>
+           ${recalled.map(rec => `<div style="margin-top:4px;color:var(--text-secondary);">
+             <strong>${rec.source === 'case_note' ? '专案 ' + esc(rec.ref_id) : esc(rec.title)}</strong>：${esc(rec.summary)}
+             ${rec.source === 'case_note' ? ` <button type="button" class="btn sm open-recalled-case" data-cid="${esc(rec.ref_id)}">查看专案</button>` : ''}
            </div>`).join('')}
          </div>`
       : '';
 
     const canFeedback = /^[0-9a-f]{64}$/.test(turn.result_fingerprint || '');
     a.innerHTML = `<div class="bubble">
+        <div class="ans-header">
+          <span class="ans-avatar">
+            <svg class="ico" style="width:12.5px;height:12.5px;" viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+          </span>
+          <span>压合工艺助手</span>
+        </div>
         ${recallHtml}
         ${renderMarkdown(turn.answer, turn.citations)}
         ${chipsHtml}
         ${traceHtml}
         <div class="meta-bar">
-          <div style="display:flex;flex-wrap:wrap;gap:5px;">${badges.map(b => `<span class="badge">${esc(b)}</span>`).join('')}</div>
-          <div style="display:flex;gap:5px;">
-            <button type="button" class="btn sm copy-ans-btn" data-turn-idx="${idx}">📋 复制</button>
-            <button type="button" class="btn sm retry-ans-btn" data-turn-idx="${idx}">🔄 重试</button>
-            ${canFeedback ? `<button type="button" class="btn sm fb-trigger" data-turn-idx="${idx}">📝 纠错/沉淀</button>` : ''}
+          <div class="meta-info">${esc(metaParts.join(' · '))}</div>
+          <div class="meta-actions">
+            <button type="button" class="ghost-act copy-ans-btn" data-turn-idx="${idx}">复制</button>
+            <button type="button" class="ghost-act retry-ans-btn" data-turn-idx="${idx}">重试</button>
+            ${canFeedback ? `<button type="button" class="ghost-act fb-trigger" data-turn-idx="${idx}">沉淀经验</button>` : ''}
           </div>
         </div>
       </div>`;
@@ -1320,7 +1710,10 @@ function renderChat() {
       `<div class="live-step"><span class="dot"></span><span>${esc(ev.message || ev.tool || '')}</span></div>`
     ).join('');
     wait.innerHTML = `<div class="bubble">
-      <div><span class="spinner"></span><strong>正在执行受控查证与引用校验…</strong></div>
+      <div class="ans-header">
+        <span class="ans-avatar"><span class="spinner" style="margin:0;width:11px;height:11px;"></span></span>
+        <span>正在检索本机知识库并核验依据…</span>
+      </div>
       <div class="live-steps" id="liveStepBox">${stepsHtml}</div>
     </div>`;
     box.appendChild(wait);
@@ -1329,7 +1722,10 @@ function renderChat() {
 }
 
 function renderInspector() {
-  document.getElementById('citeCount').textContent = state.lastCitations.length;
+  const cLen = state.lastCitations.length;
+  document.getElementById('citeCount').textContent = cLen;
+  const togSpan = document.querySelector('#toggleInspectorBtn span');
+  if (togSpan) togSpan.textContent = cLen > 0 ? `看板与依据 (${cLen})` : '看板与依据';
   const notes = state.activeCase ? (state.activeCase.notes || []) : [];
   const fbTotal = ((state.feedbackStats || {}).summary || {}).total_feedback || 0;
   document.getElementById('noteCount').textContent = notes.length + fbTotal;
@@ -1552,17 +1948,17 @@ function renderInspector() {
       const num = c.ref_num || (idx + 1);
       const hl = state.highlightedCite === id ? ' highlight' : '';
       const docBtn = c.doc_id
-        ? `<button type="button" class="btn sm open-doc-btn" data-doc="${esc(c.doc_id)}">📖 阅读完整原文与附件</button>`
+        ? `<button type="button" class="btn sm ghost open-doc-btn" data-doc="${esc(c.doc_id)}">查看完整原文 →</button>`
         : '';
       const dispTitle = c.display_title || c.title || '本地资料';
       const dispText = c.display_text || c.text || '（点击下方按钮读取完整正文）';
       return `<div class="cite-card${hl}" id="card_${esc(id)}">
         <div class="chead">
-          <span>[${num}] ${esc(dispTitle)}</span>
-          <span style="font-weight:400;color:var(--muted);font-size:10.5px;">${esc(c.source_type || id.slice(0, 12))}</span>
+          <span style="display:flex;align-items:center;min-width:0;"><span class="cite-num-badge">${num}</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(dispTitle)}</span></span>
+          <span style="font-weight:400;color:var(--muted-light);font-size:10.5px;flex-shrink:0;">${esc(c.source_type || '')}</span>
         </div>
         <div class="ctext" style="margin-top:6px;">${esc(dispText)}</div>
-        ${docBtn ? `<div style="margin-top:8px;display:flex;justify-content:space-between;align-items:center;"><span style="font-size:10.5px;color:var(--muted);font-family:monospace;">${esc(id.slice(0, 16))}…</span>${docBtn}</div>` : ''}
+        ${docBtn ? `<div style="margin-top:6px;display:flex;justify-content:flex-end;">${docBtn}</div>` : ''}
       </div>`;
     }).join('');
     body.querySelectorAll('.open-doc-btn').forEach(btn => {
@@ -1678,12 +2074,12 @@ function setSendingUi(active) {
   state.sending = active;
   const btn = document.getElementById('sendBtn');
   if (active) {
-    btn.textContent = '⏹ 停止';
-    btn.className = 'btn danger';
+    btn.innerHTML = '<span>停止</span>';
+    btn.className = 'btn danger send-pill';
     btn.disabled = false;
   } else {
-    btn.textContent = '发送';
-    btn.className = 'btn primary';
+    btn.innerHTML = '<span>发送</span><svg class="ico" style="width:13.5px;height:13.5px;" viewBox="0 0 24 24"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>';
+    btn.className = 'btn primary send-pill';
     btn.disabled = false;
   }
 }
@@ -1807,7 +2203,12 @@ async function sendQuestion() {
     state.lastMissing = turn.missing_information;
     state.lastClarifying = turn.clarifying_questions;
     state.lastSop = turn.sop;
-    if (turn.sop) state.activeTab = 'sop';
+    if (turn.sop && turn.sop.hypotheses && turn.sop.hypotheses.length) {
+      state.activeTab = 'sop';
+      document.getElementById('appRoot').classList.remove('inspector-collapsed');
+    } else if (turn.citations && turn.citations.length) {
+      state.activeTab = 'citations';
+    }
     state.highlightedCite = null;
   } catch (e) {
     if (e.name === 'AbortError') {
@@ -1836,9 +2237,10 @@ async function uploadCaseFile(file) {
   }
   const btn = document.getElementById('uploadFileBtn');
   const camBtn = document.getElementById('cameraSnapBtn');
+  const origHtml = btn.innerHTML;
   btn.disabled = true;
   if (camBtn) camBtn.disabled = true;
-  btn.textContent = '⏳';
+  btn.innerHTML = '<span class="spinner" style="margin:0;"></span>';
   try {
     const buf = await file.arrayBuffer();
     let binary = '';
@@ -1859,7 +2261,7 @@ async function uploadCaseFile(file) {
   } finally {
     btn.disabled = false;
     if (camBtn) camBtn.disabled = false;
-    btn.textContent = '📎';
+    btn.innerHTML = origHtml;
   }
 }
 
@@ -2036,6 +2438,22 @@ document.getElementById('caseFilterInput').addEventListener('input', (e) => {
 document.getElementById('toggleInspectorBtn').onclick = () => {
   document.getElementById('appRoot').classList.toggle('inspector-collapsed');
 };
+document.getElementById('closeInspectorBtn').onclick = () => {
+  document.getElementById('appRoot').classList.add('inspector-collapsed');
+};
+const moreMenuEl = document.getElementById('sideMoreMenu');
+document.getElementById('moreMenuBtn').onclick = (e) => {
+  e.stopPropagation();
+  moreMenuEl.classList.toggle('open');
+};
+document.addEventListener('click', (e) => {
+  if (moreMenuEl.classList.contains('open') && !moreMenuEl.contains(e.target) && !e.target.closest('#moreMenuBtn')) {
+    moreMenuEl.classList.remove('open');
+  }
+});
+['openDoctorBtn', 'openMcpInfoBtn', 'createShortcutBtn', 'shutdownBtn'].forEach(id => {
+  document.getElementById(id).addEventListener('click', () => moreMenuEl.classList.remove('open'));
+});
 document.getElementById('createShortcutBtn').onclick = async () => {
   try {
     const res = await api('/api/desktop-shortcut', { method: 'POST', body: '{}' });
