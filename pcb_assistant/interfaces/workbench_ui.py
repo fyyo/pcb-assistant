@@ -138,7 +138,7 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
     padding: 6px 11px; border-radius: 8px; cursor: pointer; font-size: 12.5px; font-weight: 500;
     transition: background .15s, border-color .15s, color .15s, box-shadow .15s;
     display: inline-flex; align-items: center; justify-content: center; gap: 5px;
-    line-height: 1.2;
+    line-height: 1.2; white-space: nowrap; flex-shrink: 0;
   }
   .btn:hover { background: var(--panel-alt); border-color: var(--border-strong); color: var(--text); }
   .btn.ghost {
@@ -226,25 +226,39 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
   /* Main Workspace & Topbar */
   .main { display: flex; flex-direction: column; overflow: hidden; background: var(--bg); min-width: 0; }
   .topbar {
-    background: rgba(255, 255, 255, .92); backdrop-filter: blur(8px);
+    background: rgba(255, 255, 255, .94); backdrop-filter: blur(8px);
     border-bottom: 1px solid var(--border-subtle);
-    height: 52px; padding: 0 18px;
-    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-shrink: 0;
+    height: 52px; padding: 0 16px; position: relative; z-index: 25;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-shrink: 0;
   }
-  .topbar-left, .topbar-right { display: flex; align-items: center; gap: 8px; min-width: 0; }
-  .topbar-sep { color: var(--border-strong); font-size: 15px; user-select: none; }
+  .topbar-left {
+    display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; overflow: hidden;
+  }
+  .topbar-right {
+    display: flex; align-items: center; gap: 6px; flex-shrink: 0; position: relative;
+  }
+  .topbar-sep { color: var(--border-strong); font-size: 15px; user-select: none; flex-shrink: 0; }
   .topbar-title-input {
+    flex: 1; min-width: 60px; width: 0; max-width: 300px;
     font-weight: 600; font-size: 13.5px; border: 1px solid transparent; background: transparent;
-    padding: 4px 8px; border-radius: 6px; color: var(--text); max-width: 240px;
-    text-overflow: ellipsis; transition: background .15s, border-color .15s;
+    padding: 4px 8px; border-radius: 6px; color: var(--text);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    transition: background .15s, border-color .15s;
   }
   .topbar-title-input:not([readonly]):hover { background: var(--panel-alt); border-color: var(--border); }
   .topbar-title-input:focus { border-color: var(--accent); background: var(--panel); outline: none; }
+  .top-popover {
+    position: absolute; right: 0; top: 40px; min-width: 176px; z-index: 45;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 11px;
+    box-shadow: var(--shadow-pop); padding: 5px; display: none; flex-direction: column; gap: 2px;
+  }
+  .top-popover.open { display: flex; animation: fadeIn .14s ease; }
 
   .badge {
     display: inline-flex; align-items: center; gap: 4px;
     padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 500;
     background: var(--panel-2); color: var(--muted); border: 1px solid transparent;
+    white-space: nowrap; flex-shrink: 0;
   }
   .badge.ok { background: var(--ok-bg); color: var(--ok); border-color: #bbf7d0; }
   .badge.warn { background: var(--warn-bg); color: var(--warn); border-color: #fde68a; }
@@ -252,12 +266,13 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
 
   .seg {
     display: inline-flex; background: var(--panel-2);
-    border-radius: 8px; padding: 2.5px; gap: 2px;
+    border-radius: 8px; padding: 2.5px; gap: 2px; flex-shrink: 0; white-space: nowrap;
   }
   .seg button {
     border: none; background: transparent; padding: 4px 10px; border-radius: 6px;
     cursor: pointer; font-size: 12px; color: var(--muted); font-weight: 600;
     display: inline-flex; align-items: center; gap: 5px; transition: all .14s;
+    white-space: nowrap; flex-shrink: 0;
   }
   .seg button:hover { color: var(--text); }
   .seg button.active {
@@ -704,12 +719,11 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
         <div class="seg" role="group" aria-label="工作台视图">
           <button id="viewChatBtn" class="active">
             <svg class="ico" style="width:13.5px;height:13.5px;" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-            <span>排查对话</span>
+            <span>排查</span>
           </button>
-          <button id="viewSearchBtn" title="快捷键 Ctrl+K">
+          <button id="viewSearchBtn" title="毫秒级知识库直查（快捷键 Ctrl+K）">
             <svg class="ico" style="width:13.5px;height:13.5px;" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-            <span>库内直查</span>
-            <span class="kbd-hint">Ctrl K</span>
+            <span>直查</span>
           </button>
         </div>
         <span class="topbar-sep">/</span>
@@ -718,19 +732,30 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
       <div class="topbar-right">
         <button class="btn sm ghost" id="openCalcBtn" title="压后介质厚估算、叠构对称性检查与同板材参数直查">
           <svg class="ico" viewBox="0 0 24 24"><rect x="4" y="2" width="16" height="20" rx="2"/><line x1="8" y1="6" x2="16" y2="6"/><line x1="8" y1="11" x2="10" y2="11"/><line x1="14" y1="11" x2="16" y2="11"/><line x1="8" y1="16" x2="10" y2="16"/><line x1="14" y1="16" x2="16" y2="16"/></svg>
-          <span>工艺计算</span>
+          <span>计算</span>
         </button>
         <button class="btn sm primary" id="promoteCaseBtn" style="display:none;" title="把当前临时对话保存为正式排查专案">存为专案</button>
-        <button class="btn sm ghost" id="exportReportBtn" style="display:none;" title="导出 Markdown 记录">导出 MD</button>
         <button class="btn sm" id="print8dBtn" style="display:none;" title="打开 A4 打印级 8D 异常排查报告">
           <svg class="ico" style="width:14px;height:14px;" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
           <span>8D 报告</span>
         </button>
-        <button class="btn sm ghost" id="clearHistoryBtn" style="display:none;" title="清空多轮记忆上下文（保留界面展示记录）">清空记忆</button>
         <button class="btn sm ghost" id="toggleInspectorBtn" title="展开/收起右侧排查看板与引用原文">
           <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/></svg>
-          <span>看板与依据</span>
+          <span>看板</span>
         </button>
+        <button type="button" class="icon-btn" id="topMoreBtn" style="display:none;" title="导出与会话操作">
+          <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/><circle cx="5" cy="12" r="1.5"/></svg>
+        </button>
+        <div class="top-popover" id="topMoreMenu">
+          <button type="button" class="menu-item" id="exportReportBtn" style="display:none;">
+            <svg class="ico" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>导出 Markdown 记录</span>
+          </button>
+          <button type="button" class="menu-item" id="clearHistoryBtn" style="display:none;">
+            <svg class="ico" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+            <span>清空多轮记忆上下文</span>
+          </button>
+        </div>
       </div>
     </header>
 
@@ -1151,19 +1176,28 @@ const SAMPLES = [
 ];
 
 const ROUTE_LABELS = {
+  diagnosis: '异常诊断',
   defect_diagnosis: '异常诊断',
+  knowledge: '工艺问答',
   knowledge_qa: '工艺问答',
+  selection: '材料选型',
   material_selection: '材料选型',
+  stats: '库内统计',
   catalog_stats: '库内统计',
+  document: '档案调阅',
   document_lookup: '档案调阅',
   out_of_scope: '范围提示',
 };
 
 const MODE_LABELS = {
+  managed_agent: '受控脱敏推理',
   llm_synthesized: '受控脱敏推理',
   agent_loop: '多步查证推理',
+  local_model_synthesis: '本机模型归纳',
+  extractive_only: '本地确定性回答',
   deterministic: '本地确定性回答',
   deterministic_fallback: '离线原文直出',
+  request_gate: '范围拦截',
 };
 
 const FACT_LABELS = {
@@ -1227,6 +1261,41 @@ function newCaseId() {
   return `CASE_${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
 }
 
+function normalizeTurnCitations(turn) {
+  if (!turn || !Array.isArray(turn.citations) || !turn.citations.length) return [];
+  const rawAns = String(turn.answer || '');
+  const seen = [];
+  const re = /EXC_[0-9a-f]{24}/g;
+  let m;
+  while ((m = re.exec(rawAns)) !== null) {
+    if (!seen.includes(m[0])) seen.push(m[0]);
+  }
+  if (!seen.length) return turn.citations;
+  const byId = {};
+  turn.citations.forEach(c => {
+    const cid = c.excerpt_id || c.citation_id;
+    if (cid) byId[cid] = c;
+  });
+  const ordered = [];
+  seen.forEach((cid) => {
+    if (byId[cid]) {
+      byId[cid].ref_num = ordered.length + 1;
+      ordered.push(byId[cid]);
+      delete byId[cid];
+    }
+  });
+  turn.citations.forEach(c => {
+    const cid = c.excerpt_id || c.citation_id;
+    if (cid && byId[cid]) {
+      c.ref_num = ordered.length + 1;
+      ordered.push(c);
+      delete byId[cid];
+    }
+  });
+  turn.citations = ordered;
+  return ordered;
+}
+
 function renderMarkdown(text, citations = []) {
   const citeMap = {};
   (citations || []).forEach((c, i) => {
@@ -1245,13 +1314,16 @@ function renderMarkdown(text, citations = []) {
   const closeList = () => {
     if (listTag) { html += `</${listTag}>`; listTag = ''; }
   };
+  // Also support comma-separated [EXC_a, EXC_b] in historical saved turns
   const formatInline = (raw) => {
     let s = esc(raw);
     s = s.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-    s = s.replace(/\[(EXC_[0-9a-f]{24})\]/g, (_m, cid) => {
-      if (!citeMap[cid]) citeMap[cid] = { num: nextAutoNum++, tip: cid };
-      const info = citeMap[cid];
-      return `<button type="button" class="cite-pill" data-cite="${cid}" title="${esc(info.tip)}">[${info.num}]</button>`;
+    s = s.replace(/\[((?:EXC_[0-9a-f]{24})(?:\s*,\s*EXC_[0-9a-f]{24})*)\]/g, (_m, grp) => {
+      return grp.split(/\s*,\s*/).map(cid => {
+        if (!citeMap[cid]) citeMap[cid] = { num: nextAutoNum++, tip: cid };
+        const info = citeMap[cid];
+        return `<button type="button" class="cite-pill" data-cite="${cid}" title="${esc(info.tip)}">[${info.num}]</button>`;
+      }).join('');
     });
     return s;
   };
@@ -1487,10 +1559,11 @@ function syncTopbarActions() {
   const titleInput = document.getElementById('activeCaseTitleInput');
   const hasCase = !!state.activeCaseId;
   const turnsCount = currentTurns().length;
-  document.getElementById('exportReportBtn').style.display = hasCase ? 'inline-flex' : 'none';
+  document.getElementById('exportReportBtn').style.display = hasCase ? 'flex' : 'none';
   document.getElementById('print8dBtn').style.display = hasCase ? 'inline-flex' : 'none';
   document.getElementById('promoteCaseBtn').style.display = (!hasCase && state.ephemeralTurns.length > 0) ? 'inline-flex' : 'none';
-  document.getElementById('clearHistoryBtn').style.display = turnsCount > 0 ? 'inline-flex' : 'none';
+  document.getElementById('clearHistoryBtn').style.display = turnsCount > 0 ? 'flex' : 'none';
+  document.getElementById('topMoreBtn').style.display = (hasCase || turnsCount > 0) ? 'inline-flex' : 'none';
   const chips = document.getElementById('shopChips');
   if (chips) chips.style.display = turnsCount === 0 ? 'flex' : 'none';
   titleInput.readOnly = !hasCase;
@@ -1563,6 +1636,7 @@ function syncLastTurnInspector() {
   const turns = currentTurns();
   if (turns.length) {
     const last = turns[turns.length - 1];
+    normalizeTurnCitations(last);
     state.lastCitations = last.citations || [];
     state.lastMissing = last.missing_information || [];
     state.lastClarifying = last.clarifying_questions || [];
@@ -1607,6 +1681,7 @@ function renderChat() {
   }
   box.innerHTML = '';
   turns.forEach((turn, idx) => {
+    normalizeTurnCitations(turn);
     const u = document.createElement('div');
     u.className = 'msg user';
     u.innerHTML = `<div class="bubble">${esc(turn.question)}</div>`;
@@ -1620,10 +1695,11 @@ function renderChat() {
          <div class="trace-box">${trace.map(t => `${esc(t.tool)} · ${esc(t.status)} · +${t.evidence_added || 0} 条摘录 · ${t.elapsed_ms || 0}ms`).join('<br/>')}</div></details>`
       : '';
 
+    const ansText = String(turn.answer || '');
     const quickPrompts = [
       ...(turn.clarifying_questions || []),
       ...(turn.missing_information || []).map(m => typeof m === 'string' ? m : (m.prompt || '')),
-    ].filter(Boolean).slice(0, 4);
+    ].filter(p => p && !ansText.includes(String(p).slice(0, 10))).slice(0, 4);
     const chipsHtml = (idx === turns.length - 1 && quickPrompts.length)
       ? `<div style="margin-top:12px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
            <span style="font-size:11.5px;color:var(--muted);">补充现场观测：</span>
@@ -1725,7 +1801,7 @@ function renderInspector() {
   const cLen = state.lastCitations.length;
   document.getElementById('citeCount').textContent = cLen;
   const togSpan = document.querySelector('#toggleInspectorBtn span');
-  if (togSpan) togSpan.textContent = cLen > 0 ? `看板与依据 (${cLen})` : '看板与依据';
+  if (togSpan) togSpan.textContent = cLen > 0 ? `看板 (${cLen})` : '看板';
   const notes = state.activeCase ? (state.activeCase.notes || []) : [];
   const fbTotal = ((state.feedbackStats || {}).summary || {}).total_feedback || 0;
   document.getElementById('noteCount').textContent = notes.length + fbTotal;
@@ -2442,17 +2518,30 @@ document.getElementById('closeInspectorBtn').onclick = () => {
   document.getElementById('appRoot').classList.add('inspector-collapsed');
 };
 const moreMenuEl = document.getElementById('sideMoreMenu');
+const topMoreMenuEl = document.getElementById('topMoreMenu');
 document.getElementById('moreMenuBtn').onclick = (e) => {
   e.stopPropagation();
+  topMoreMenuEl.classList.remove('open');
   moreMenuEl.classList.toggle('open');
+};
+document.getElementById('topMoreBtn').onclick = (e) => {
+  e.stopPropagation();
+  moreMenuEl.classList.remove('open');
+  topMoreMenuEl.classList.toggle('open');
 };
 document.addEventListener('click', (e) => {
   if (moreMenuEl.classList.contains('open') && !moreMenuEl.contains(e.target) && !e.target.closest('#moreMenuBtn')) {
     moreMenuEl.classList.remove('open');
   }
+  if (topMoreMenuEl.classList.contains('open') && !topMoreMenuEl.contains(e.target) && !e.target.closest('#topMoreBtn')) {
+    topMoreMenuEl.classList.remove('open');
+  }
 });
 ['openDoctorBtn', 'openMcpInfoBtn', 'createShortcutBtn', 'shutdownBtn'].forEach(id => {
   document.getElementById(id).addEventListener('click', () => moreMenuEl.classList.remove('open'));
+});
+['exportReportBtn', 'clearHistoryBtn'].forEach(id => {
+  document.getElementById(id).addEventListener('click', () => topMoreMenuEl.classList.remove('open'));
 });
 document.getElementById('createShortcutBtn').onclick = async () => {
   try {
