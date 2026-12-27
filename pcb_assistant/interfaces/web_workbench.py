@@ -8,6 +8,7 @@ the Catalog is opened read-only.
 from __future__ import annotations
 
 import argparse
+import atexit
 import base64
 import html as html_lib
 from http import HTTPStatus
@@ -751,6 +752,145 @@ def _build_answer_response(outcome, elapsed_ms: int, *, recalled_experience: lis
     }
 
 
+_TRYCF_URL_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com", re.IGNORECASE)
+
+
+def _find_cloudflared_binary() -> str | None:
+    found = shutil.which("cloudflared")
+    if found:
+        return found
+    if os.name == "nt":
+        for candidate in (
+            Path(r"C:\Program Files (x86)\cloudflared\cloudflared.exe"),
+            Path(r"C:\Program Files\cloudflared\cloudflared.exe"),
+            Path.home() / "AppData" / "Local" / "Microsoft" / "WinGet" / "Links" / "cloudflared.exe",
+        ):
+            if candidate.is_file():
+                return str(candidate)
+    return None
+
+
+class CloudflareTunnelManager:
+    """Manages an optional local cloudflared Quick Tunnel for 1-click HTTPS mobile access."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._proc: subprocess.Popen | None = None
+        self._url: str | None = None
+        self._error: str | None = None
+        self._ready_ev = threading.Event()
+        atexit.register(self.stop)
+
+    def is_running(self) -> bool:
+        with self._lock:
+            return self._proc is not None and self._proc.poll() is None
+
+    def start(self, local_port: int, *, wait_seconds: float = 16.0) -> dict:
+        exe = _find_cloudflared_binary()
+        if not exe:
+            raise CatalogError("cloudflared_not_installed")
+        with self._lock:
+            if self._proc is not None and self._proc.poll() is None and self._url:
+                return {"url": self._url, "running": True}
+            self._stop_locked()
+            self._url = None
+            self._error = None
+            self._ready_ev = threading.Event()
+            kwargs: dict = {
+                "stdout": subprocess.PIPE,
+                "stderr": subprocess.STDOUT,
+                "text": True,
+                "encoding": "utf-8",
+                "errors": "replace",
+                "bufsize": 1,
+            }
+            if os.name == "nt" and hasattr(subprocess, "CREATE_NO_WINDOW"):
+                kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+            proc = subprocess.Popen(
+                [exe, "tunnel", "--url", f"http://127.0.0.1:{int(local_port)}", "--no-autoupdate"],
+                **kwargs,
+            )
+            self._proc = proc
+            ev = self._ready_ev
+
+            def _reader():
+                assert proc.stdout is not None
+                last_lines: list[str] = []
+                try:
+                    for raw_line in proc.stdout:
+                        line = raw_line.strip()
+                        if line:
+                            last_lines.append(line)
+                            if len(last_lines) > 12:
+                                last_lines.pop(0)
+                        m = _TRYCF_URL_RE.search(line)
+                        if m:
+                            with self._lock:
+                                if self._proc is proc:
+                                    self._url = m.group(0).rstrip("/")
+                                    ev.set()
+                finally:
+                    with self._lock:
+                        if self._proc is proc and not self._url:
+                            self._error = " | ".join(last_lines[-2:]) or "cloudflared_exited"
+                            ev.set()
+
+            threading.Thread(target=_reader, daemon=True).start()
+
+        ev.wait(timeout=wait_seconds)
+        with self._lock:
+            if self._url and self._proc is not None and self._proc.poll() is None:
+                return {"url": self._url, "running": True}
+            err = self._error or "tunnel_startup_timeout"
+            self._stop_locked()
+            raise CatalogError(f"tunnel_start_failed:{err[:160]}")
+
+    def _stop_locked(self) -> None:
+        proc = self._proc
+        self._proc = None
+        self._url = None
+        if proc is not None:
+            try:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=3.0)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+            except OSError:
+                pass
+
+    def stop(self) -> None:
+        with self._lock:
+            self._stop_locked()
+
+    def status(self, *, api_token: str | None = None, include_secret: bool = False) -> dict:
+        exe = _find_cloudflared_binary()
+        with self._lock:
+            running = self._proc is not None and self._proc.poll() is None
+            url = self._url if running else None
+            err = self._error
+        pairing_url = None
+        qr_svg = None
+        v1_base_url = None
+        if url:
+            v1_base_url = f"{url}/v1"
+            pairing_url = f"{url}/#token={api_token}" if (include_secret and api_token) else f"{url}/"
+            try:
+                qr_svg = qrcode_svg.render_qr_svg(pairing_url, border=3, pixel_size=172)
+            except ValueError:
+                qr_svg = None
+        return {
+            "installed": bool(exe),
+            "running": running,
+            "url": url,
+            "pairing_url": pairing_url,
+            "v1_base_url": v1_base_url,
+            "qr_svg": qr_svg,
+            "error": err,
+        }
+
+
 class WorkbenchServerState:
     def __init__(
         self,
@@ -786,6 +926,7 @@ class WorkbenchServerState:
         self.client_left_at: float | None = None
         self.supports_rebind = bool(supports_rebind)
         self.rebind_request: dict | None = None
+        self.tunnel = CloudflareTunnelManager()
 
 
 def create_server(
@@ -866,11 +1007,21 @@ def create_server(
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             self._send_bytes(status, "application/json; charset=utf-8", body)
 
+        def _is_direct_local(self) -> bool:
+            """True only for genuine local PC requests, never for Cloudflare/proxied traffic."""
+            if self.client_address[0] not in LOOPBACK_HOSTS:
+                return False
+            for h in ("Cf-Connecting-Ip", "Cf-Ray", "X-Forwarded-For", "X-Forwarded-Host"):
+                if self.headers.get(h):
+                    return False
+            return True
+
         def _authorized(self) -> bool:
             if not state.api_token:
                 return True
             bound_host = self.server.server_address[0]
-            if bound_host not in LOOPBACK_HOSTS and self.client_address[0] in LOOPBACK_HOSTS:
+            tunnel_active = state.tunnel.is_running()
+            if (bound_host not in LOOPBACK_HOSTS or tunnel_active) and self._is_direct_local():
                 return True
             header = self.headers.get("Authorization", "")
             if header == f"Bearer {state.api_token}":
@@ -1142,7 +1293,11 @@ def create_server(
                     lan_urls = [e["url"] for e in lan_entries]
                     pairing_urls = [e["pairing_url"] for e in lan_entries]
                     saved_cfg = _load_mobile_config(state.mobile_config_path)
-                    is_loopback_client = self.client_address[0] in LOOPBACK_HOSTS
+                    is_loopback_client = self._is_direct_local()
+                    tunnel_st = state.tunnel.status(
+                        api_token=state.api_token,
+                        include_secret=is_loopback_client,
+                    )
                     fw_hint = (
                         f'New-NetFirewallRule -DisplayName "PCB Workbench {bound_port}" '
                         f'-Direction Inbound -Protocol TCP -LocalPort {bound_port} -Action Allow'
@@ -1150,6 +1305,7 @@ def create_server(
                         else f"sudo ufw allow {bound_port}/tcp"
                     )
                     preferred_ip = lan_entries[0]["ip"] if lan_entries else "127.0.0.1"
+                    show_token = is_loopback_client and (lan_enabled or tunnel_st["running"])
                     self._send_json(HTTPStatus.OK, {
                         "lan_enabled": lan_enabled,
                         "bound_host": bound_host,
@@ -1158,12 +1314,14 @@ def create_server(
                         "token_hint": (state.api_token[:4] + "…" + state.api_token[-2:])
                         if (state.api_token and len(state.api_token) >= 8)
                         else None,
-                        "plain_token": state.api_token if (is_loopback_client and lan_enabled) else None,
+                        "plain_token": state.api_token if show_token else None,
                         "lan_ips": [e["ip"] for e in lan_entries],
                         "lan_urls": lan_urls,
                         "pairing_urls": pairing_urls,
                         "lan_entries": lan_entries,
-                        "openai_base_url": f"http://{preferred_ip}:{bound_port}/v1" if lan_enabled else f"http://127.0.0.1:{bound_port}/v1",
+                        "tunnel": tunnel_st,
+                        "openai_base_url": tunnel_st["v1_base_url"]
+                        or (f"http://{preferred_ip}:{bound_port}/v1" if lan_enabled else f"http://127.0.0.1:{bound_port}/v1"),
                         "openai_models": [openai_gateway.MODEL_AGENT, openai_gateway.MODEL_LOCAL],
                         "tailscale_ips": [e["ip"] for e in lan_entries if e["kind"] == "tailscale"],
                         "enable_command": "PCB压合工作台.exe --lan" if os.name == "nt" else "./start_workbench.sh --lan",
@@ -1338,6 +1496,7 @@ def create_server(
                     self._send_json(HTTPStatus.OK, receipt)
                     return
                 if path == "/api/shutdown":
+                    state.tunnel.stop()
                     self._send_json(HTTPStatus.OK, {"status": "shutting_down"})
                     threading.Timer(0.15, self.server.shutdown).start()
                     return
@@ -1358,8 +1517,33 @@ def create_server(
                         state.client_left_at = None
                     self._send_json(HTTPStatus.OK, {"status": "ok", "keep_alive": state.keep_alive})
                     return
+                if path == "/api/mobile-tunnel/start":
+                    if not self._is_direct_local():
+                        self._send_json(HTTPStatus.FORBIDDEN, {"error": "mobile_config_loopback_only"})
+                        return
+                    if not state.api_token:
+                        state.api_token = _load_or_create_lan_token(state.token_path)
+                    state.keep_alive = True
+                    bound_port = self.server.server_address[1]
+                    state.tunnel.start(bound_port)
+                    self._send_json(HTTPStatus.OK, {
+                        "status": "started",
+                        "plain_token": state.api_token,
+                        "tunnel": state.tunnel.status(api_token=state.api_token, include_secret=True),
+                    })
+                    return
+                if path == "/api/mobile-tunnel/stop":
+                    if not self._is_direct_local():
+                        self._send_json(HTTPStatus.FORBIDDEN, {"error": "mobile_config_loopback_only"})
+                        return
+                    state.tunnel.stop()
+                    self._send_json(HTTPStatus.OK, {
+                        "status": "stopped",
+                        "tunnel": state.tunnel.status(api_token=state.api_token, include_secret=True),
+                    })
+                    return
                 if path == "/api/mobile-config":
-                    if self.client_address[0] not in LOOPBACK_HOSTS:
+                    if not self._is_direct_local():
                         self._send_json(HTTPStatus.FORBIDDEN, {"error": "mobile_config_loopback_only"})
                         return
                     saved = _save_mobile_config(

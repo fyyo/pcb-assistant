@@ -589,6 +589,17 @@ class WebWorkbenchTests(SyntheticCatalogTestCase):
                 self.assertTrue(entries[0]["recommended"])
                 self.assertIn("<svg", entries[0]["qr_svg"])
                 self.assertIn("#token=shopfloor-2026", entries[0]["pairing_url"])
+
+                # Tunnel security guard: proxied Cloudflare headers MUST enforce Bearer auth & block local-only ops
+                self.assertIn("tunnel", info)
+                with self.assertRaises(HTTPError) as caught_tun:
+                    _http_json(
+                        base + "/api/mobile-tunnel/start",
+                        method="POST",
+                        headers={"Cf-Connecting-Ip": "203.0.113.5"},
+                        body={},
+                    )
+                self.assertEqual(caught_tun.exception.code, 403)
             finally:
                 server.shutdown()
                 server.server_close()

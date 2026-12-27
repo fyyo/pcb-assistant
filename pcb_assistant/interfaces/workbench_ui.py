@@ -626,10 +626,13 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
     .app[data-mobile-pane="cases"] .sidebar { display: flex; }
     .mobile-nav { display: grid; }
     .topbar { padding: 0 12px; height: 48px; }
-    .chat-scroll, .search-pane { padding: 14px 14px; }
+    .chat-scroll, .search-pane { padding: 14px 12px; }
     .composer { padding: 6px 10px 10px 10px; }
+    .composer-card textarea, .search-bar input { font-size: 16px; }
+    .icon-btn { width: 38px; height: 38px; }
     .sample-grid { grid-template-columns: 1fr; }
     #toggleInspectorBtn { display: none; }
+    #openCalcBtn span { display: none; }
   }
 </style>
 </head>
@@ -953,35 +956,51 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
 
 <!-- Mobile Pairing & Config Modal -->
 <div class="modal-mask" id="mobileModal">
-  <div class="modal">
-    <h3>📱 车间手机 / 平板接入配置</h3>
-    <div id="mobileStatusBanner" class="hint" style="margin-bottom:10px;">正在检测局域网状态…</div>
-    <div id="mobileConfigForm">
-      <div class="field row" style="margin-bottom:10px;">
-        <input type="checkbox" id="mobLanEnabledChk" />
-        <label for="mobLanEnabledChk">开启车间局域网 / Tailscale 手机接入（绑定 0.0.0.0 + 口令保护 + 后台常驻）</label>
-      </div>
-      <div style="display:flex; gap:10px; flex-wrap:wrap;">
-        <div class="field" style="flex:0 0 140px;">
-          <label>监听端口</label>
-          <input type="number" id="mobPortInput" min="1024" max="65535" value="8765" />
-        </div>
-        <div class="field" style="flex:1; min-width:220px;">
-          <label>自定义访问口令（可选，≥8位；留空保持当前口令）</label>
-          <div style="display:flex; gap:6px;">
-            <input type="password" id="mobTokenInput" placeholder="留空自动生成或保持原口令" autocomplete="off" style="flex:1;" />
-            <button class="btn sm" type="button" id="mobRotateTokenBtn" title="立即生成新的随机访问口令">🔄 重置口令</button>
-          </div>
-        </div>
-      </div>
-      <div class="hint" id="mobConfigHint" style="margin-bottom:10px;">
-        配置保存在本机 <code>.private/mobile_config.json</code>，下次启动自动生效，无需命令行参数。
+  <div class="modal" style="width:620px;">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;">
+      <h3 style="margin:0;">手机端连接中心</h3>
+      <div class="seg" role="group">
+        <button type="button" id="mobTabTunnel" class="active">公网加密直连（推荐）</button>
+        <button type="button" id="mobTabLan">局域网 / 高级配置</button>
       </div>
     </div>
-    <div id="mobileInfoBody" style="margin-bottom:12px;"></div>
+
+    <!-- Tab 1: 1-Click HTTPS Public Tunnel (Works on 4G/5G/Cloud Desktop/Anywhere) -->
+    <div id="mobPaneTunnel">
+      <div id="mobTunnelBody"></div>
+    </div>
+
+    <!-- Tab 2: LAN / Tailscale & Token Settings -->
+    <div id="mobPaneLan" style="display:none;">
+      <div id="mobileStatusBanner" class="hint" style="margin-bottom:10px;">正在检测局域网状态…</div>
+      <div id="mobileConfigForm">
+        <div class="field row" style="margin-bottom:10px;">
+          <input type="checkbox" id="mobLanEnabledChk" />
+          <label for="mobLanEnabledChk">开启厂区局域网 / Tailscale 监听（绑定 0.0.0.0 + 口令保护 + 后台常驻）</label>
+        </div>
+        <div style="display:flex; gap:10px; flex-wrap:wrap;">
+          <div class="field" style="flex:0 0 120px;">
+            <label>监听端口</label>
+            <input type="number" id="mobPortInput" min="1024" max="65535" value="8765" />
+          </div>
+          <div class="field" style="flex:1; min-width:220px;">
+            <label>自定义访问口令（≥8位；留空保持原口令）</label>
+            <div style="display:flex; gap:6px;">
+              <input type="password" id="mobTokenInput" placeholder="留空自动生成或保持原口令" autocomplete="off" style="flex:1;" />
+              <button class="btn sm" type="button" id="mobRotateTokenBtn" title="立即生成新的随机访问口令">重置口令</button>
+            </div>
+          </div>
+        </div>
+        <div class="hint" id="mobConfigHint" style="margin-bottom:10px;">
+          配置保存在本机 <code>.private/mobile_config.json</code>，下次启动自动生效。
+        </div>
+      </div>
+      <div id="mobileInfoBody" style="margin-bottom:10px;"></div>
+    </div>
+
     <div class="modal-foot" style="justify-content:space-between;">
       <button class="btn" type="button" id="closeMobileBtn">关闭</button>
-      <button class="btn primary" type="button" id="saveMobileCfgBtn">保存并立即生效</button>
+      <button class="btn primary" type="button" id="saveMobileCfgBtn" style="display:none;">保存局域网配置</button>
     </div>
   </div>
 </div>
@@ -2810,41 +2829,179 @@ document.getElementById('saveAuthTokenBtn').onclick = async () => {
   await loadCases();
   showToast('口令验证成功', 'ok');
 };
+let mobActiveTab = 'tunnel';
+let mobShowPlainToken = false;
+
+function switchMobTab(tab) {
+  mobActiveTab = tab;
+  document.getElementById('mobTabTunnel').className = tab === 'tunnel' ? 'active' : '';
+  document.getElementById('mobTabLan').className = tab === 'lan' ? 'active' : '';
+  document.getElementById('mobPaneTunnel').style.display = tab === 'tunnel' ? 'block' : 'none';
+  document.getElementById('mobPaneLan').style.display = tab === 'lan' ? 'block' : 'none';
+  const saveBtn = document.getElementById('saveMobileCfgBtn');
+  if (saveBtn) saveBtn.style.display = (tab === 'lan' && saveBtn.dataset.canEdit === '1') ? 'inline-flex' : 'none';
+}
+document.getElementById('mobTabTunnel').onclick = () => switchMobTab('tunnel');
+document.getElementById('mobTabLan').onclick = () => switchMobTab('lan');
+
+function renderMobTunnelPane(info) {
+  const box = document.getElementById('mobTunnelBody');
+  const t = info.tunnel || {};
+  const canEdit = !!info.is_loopback_client;
+  const tok = info.plain_token || '';
+
+  if (!t.running || !t.url) {
+    const notInstalledNote = !t.installed
+      ? `<div class="note-item" style="background:var(--warn-bg);border-color:#fde68a;color:var(--warn);margin-bottom:10px;">
+           未检测到 <code>cloudflared</code> 工具。Windows 管理员终端执行 <code>winget install Cloudflare.cloudflared</code> 安装后即可一键开启。
+         </div>`
+      : '';
+    const errNote = t.error
+      ? `<div class="note-item" style="background:var(--danger-bg);border-color:#fecaca;color:var(--danger);margin-bottom:10px;">
+           上次启动异常：${esc(t.error)}
+         </div>`
+      : '';
+    box.innerHTML = `
+      ${notInstalledNote}${errNote}
+      <div class="sop-section" style="margin-bottom:10px;">
+        <h4><span>随时随地 4G / 5G / 跨网段 / 云电脑直连</span><span class="badge ok">HTTPS 加密 + 口令鉴权</span></h4>
+        <div class="hint" style="margin:0 0 12px 0;line-height:1.65;">
+          无需配置路由器、无需防火墙放行、云电脑/不同 Wi-Fi 均可直连；开启后自动生成<strong>专属 HTTPS 加密网址与免密二维码</strong>（支持 iOS/Android 浏览器直接拍照 OCR，以及 Kelivo / Chatbox 手机 App 接入）。
+        </div>
+        <button type="button" class="btn primary" id="startTunnelBtn" ${(!t.installed || !canEdit) ? 'disabled' : ''}>
+          一键开启公网 HTTPS 手机通道
+        </button>
+        ${!canEdit ? '<div class="hint" style="margin-top:6px;">为保障安全，通道开关仅限在电脑本机界面操作。</div>' : ''}
+      </div>`;
+    const startBtn = document.getElementById('startTunnelBtn');
+    if (startBtn) {
+      startBtn.onclick = async () => {
+        startBtn.disabled = true;
+        startBtn.innerHTML = '<span class="spinner" style="border-top-color:#fff;border-color:rgba(255,255,255,.35);"></span>正在建立 HTTPS 加密通道（约 3~5 秒）…';
+        try {
+          await api('/api/mobile-tunnel/start', { method: 'POST', body: '{}' });
+          showToast('公网 HTTPS 手机通道已开启，扫码即可免密登录', 'ok');
+          await loadMobileModal();
+        } catch (err) {
+          showToast('开启失败：' + err.message, 'error');
+          await loadMobileModal();
+        }
+      };
+    }
+    return;
+  }
+
+  const maskedTok = mobShowPlainToken ? tok : (info.token_hint || '••••••••');
+  const fullSummary = `API 地址 (Base URL): ${t.v1_base_url}\nAPI Key: ${tok}\n模型 ID: pcb-agent\n网页免密入口: ${t.pairing_url}`;
+  box.innerHTML = `
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;border-radius:9px;background:var(--ok-bg);border:1px solid #bbf7d0;margin-bottom:10px;">
+      <div style="font-size:12.5px;color:var(--ok);font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+        公网 HTTPS 通道在线 · ${esc(t.url)}
+      </div>
+      ${canEdit ? '<button type="button" class="btn sm danger" id="stopTunnelBtn">停止通道</button>' : ''}
+    </div>
+
+    <div class="qr-card" style="margin-top:0;margin-bottom:10px;">
+      ${t.qr_svg ? `<div class="qr-box">${t.qr_svg}</div>` : ''}
+      <div style="flex:1;min-width:210px;">
+        <div style="font-weight:700;font-size:13.5px;margin-bottom:4px;">方式一：手机扫码直接用（免装 App）</div>
+        <div class="hint" style="margin:0 0 10px 0;line-height:1.6;">
+          1. 微信 / 系统相机扫码即自动登录（HTTPS 原生支持拍照识别）<br/>
+          2. 点浏览器菜单「添加到主屏幕」即变车间桌面 App
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button type="button" class="btn sm primary" id="copyTunPairBtn">复制免密扫码链接</button>
+          <button type="button" class="btn sm" id="copyTunUrlBtn">仅复制网址</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="sop-section" style="margin-bottom:0;">
+      <h4>
+        <span>方式二：Kelivo / RikkaHub / Chatbox 手机 App 接入</span>
+        <button type="button" class="btn sm" id="copyTunAllBtn">一键复制全部参数</button>
+      </h4>
+      <div style="display:flex;flex-direction:column;gap:6px;font-size:12px;">
+        <div class="trace-box" style="margin:0;display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><strong>Base URL：</strong>${esc(t.v1_base_url)}</span>
+          <button type="button" class="btn sm" id="copyTunV1Btn">复制</button>
+        </div>
+        <div class="trace-box" style="margin:0;display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><strong>API Key：</strong>${esc(maskedTok)}</span>
+          <div style="display:flex;gap:4px;flex-shrink:0;">
+            <button type="button" class="btn sm" id="toggleTunTokBtn">${mobShowPlainToken ? '隐藏' : '显示'}</button>
+            <button type="button" class="btn sm" id="copyTunKeyBtn">复制</button>
+          </div>
+        </div>
+        <div class="trace-box" style="margin:0;display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <span><strong>模型 ID：</strong><code>pcb-agent</code>（脱敏推理） / <code>pcb-local</code>（纯离线）</span>
+          <button type="button" class="btn sm" id="copyTunModelBtn">复制</button>
+        </div>
+      </div>
+    </div>`;
+
+  const stopBtn = document.getElementById('stopTunnelBtn');
+  if (stopBtn) {
+    stopBtn.onclick = async () => {
+      stopBtn.disabled = true;
+      await api('/api/mobile-tunnel/stop', { method: 'POST', body: '{}' });
+      showToast('已关闭公网 HTTPS 通道', 'ok');
+      await loadMobileModal();
+    };
+  }
+  const bPair = document.getElementById('copyTunPairBtn');
+  if (bPair) bPair.onclick = () => copyText(t.pairing_url || t.url, '已复制 HTTPS 免密链接');
+  const bUrl = document.getElementById('copyTunUrlBtn');
+  if (bUrl) bUrl.onclick = () => copyText(t.url, '已复制 HTTPS 网址');
+  const bV1 = document.getElementById('copyTunV1Btn');
+  if (bV1) bV1.onclick = () => copyText(t.v1_base_url, '已复制 Base URL');
+  const bKey = document.getElementById('copyTunKeyBtn');
+  if (bKey) bKey.onclick = () => copyText(tok, '已复制 API Key 访问口令');
+  const bMod = document.getElementById('copyTunModelBtn');
+  if (bMod) bMod.onclick = () => copyText('pcb-agent', '已复制模型 ID: pcb-agent');
+  const bAll = document.getElementById('copyTunAllBtn');
+  if (bAll) bAll.onclick = () => copyText(fullSummary, '已复制全部接入参数');
+  const bTog = document.getElementById('toggleTunTokBtn');
+  if (bTog) bTog.onclick = () => { mobShowPlainToken = !mobShowPlainToken; renderMobTunnelPane(info); };
+}
+
 async function loadMobileModal() {
   const banner = document.getElementById('mobileStatusBanner');
   const box = document.getElementById('mobileInfoBody');
   const form = document.getElementById('mobileConfigForm');
   const saveBtn = document.getElementById('saveMobileCfgBtn');
-  banner.textContent = '正在检测本机局域网状态…';
+  banner.textContent = '正在检测网络状态…';
   box.innerHTML = '';
   try {
     const info = await api('/api/mobile-info');
+    renderMobTunnelPane(info);
     const saved = info.saved_config || {};
     document.getElementById('mobLanEnabledChk').checked = !!info.lan_enabled;
     document.getElementById('mobPortInput').value = info.port || saved.port || 8765;
     document.getElementById('mobTokenInput').value = '';
 
     const canEdit = !!info.is_loopback_client;
+    saveBtn.dataset.canEdit = canEdit ? '1' : '0';
+    switchMobTab(mobActiveTab);
     form.style.opacity = canEdit ? '1' : '0.6';
     document.getElementById('mobLanEnabledChk').disabled = !canEdit;
     document.getElementById('mobPortInput').disabled = !canEdit;
     document.getElementById('mobTokenInput').disabled = !canEdit;
     document.getElementById('mobRotateTokenBtn').disabled = !canEdit;
-    saveBtn.style.display = canEdit ? 'inline-flex' : 'none';
     document.getElementById('mobConfigHint').innerHTML = canEdit
       ? '配置保存在本机 <code>.private/mobile_config.json</code>，保存后自动热切换监听且下次启动自动生效。'
       : '当前为手机/远端访问；为防误操作，局域网开关、端口与口令仅限在电脑本机界面修改。';
 
     if (!info.lan_enabled) {
       banner.innerHTML = `<div class="note-item" style="border-color:#f59e0b;background:var(--warn-bg);color:var(--warn);">
-        🔒 当前仅监听本机 <code>127.0.0.1:${esc(info.port)}</code>（最安全，手机暂不可连）。勾选上方开关并点击「保存并立即生效」即可一键开启。
+        当前仅监听本机 <code>127.0.0.1:${esc(info.port)}</code>。若在云电脑或跨网段环境，推荐直接使用左侧「公网加密直连」标签，无需开启局域网绑定。
       </div>`;
-      box.innerHTML = `<div class="hint">开启后将自动生成安全访问口令并保持后台常驻；手机浏览器打开配对链接后点「添加到主屏幕」即可像原生 App 一样使用，并支持后置摄像头拍压机屏 OCR。</div>`;
+      box.innerHTML = '';
       return;
     }
 
     banner.innerHTML = `<div class="note-item" style="background:var(--ok-bg);color:var(--ok);border-color:#bbf7d0;">
-      ✅ 局域网安全接入已开启（监听 <code>0.0.0.0:${esc(info.port)}</code> · 口令前缀：<code>${esc(info.token_hint || '已启用')}</code>）
+      局域网监听已开启（<code>0.0.0.0:${esc(info.port)}</code> · 口令前缀：<code>${esc(info.token_hint || '已启用')}</code>）
     </div>`;
     const entries = info.lan_entries || [];
     if (!entries.length) {
@@ -2858,61 +3015,46 @@ async function loadMobileModal() {
     const renderQrArea = () => {
       const cur = entries[selectedIdx] || entries[0];
       const pills = entries.map((e, i) => {
-        const tag = e.kind === 'lan' ? '🏢 Wi-Fi' : (e.kind === 'tailscale' ? '🌐 Tailscale' : '🧩 虚拟网卡');
+        const tag = e.kind === 'lan' ? 'Wi-Fi' : (e.kind === 'tailscale' ? 'Tailscale' : '虚拟网卡');
         return `<button type="button" class="net-pill${i === selectedIdx ? ' active' : ''}" data-nidx="${i}">${tag} · ${esc(e.ip)}</button>`;
       }).join('');
       const tokRow = info.plain_token
         ? `<div style="margin-top:6px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;">
             <span class="muted">访问口令：</span>
             <code>${esc(showPlainToken ? info.plain_token : (info.token_hint || '••••••••'))}</code>
-            <button type="button" class="btn sm" id="toggleMobTokBtn">${showPlainToken ? '🙈 隐藏' : '👁 显示口令'}</button>
+            <button type="button" class="btn sm" id="toggleMobTokBtn">${showPlainToken ? '隐藏' : '显示口令'}</button>
             <button type="button" class="btn sm" id="copyMobTokBtn">复制口令</button>
           </div>`
         : '';
       box.innerHTML = `
-        <div style="font-size:12px;font-weight:600;color:var(--text);">选择手机所在网络（已自动优先推荐厂区 Wi-Fi / Tailscale）：</div>
+        <div style="font-size:12px;font-weight:600;color:var(--text);">选择本机网卡（若为云电脑私有 IP，手机无法直连请切回「公网加密直连」）：</div>
         <div class="net-pills">${pills}</div>
         <div class="qr-card">
           ${cur.qr_svg ? `<div class="qr-box">${cur.qr_svg}</div>` : ''}
           <div style="flex:1;min-width:210px;">
-            <div style="font-weight:700;font-size:13px;margin-bottom:4px;">📱 手机扫码免输口令直连</div>
-            <div class="hint" style="margin:0 0 8px 0;line-height:1.5;">
-              1. 手机相机 / 微信扫码打开即自动登录<br/>
-              2. 点浏览器菜单「添加到主屏幕」即变原生 App<br/>
-              3. 支持车间后置摄像头拍压机屏 OCR
-            </div>
+            <div style="font-weight:700;font-size:13px;margin-bottom:4px;">局域网扫码直连</div>
             <div style="font-size:11.5px;color:var(--muted);word-break:break-all;margin-bottom:8px;">
               <strong>${esc(cur.label)}</strong>：<code>${esc(cur.url)}</code>
             </div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;">
-              <button type="button" class="btn sm primary" id="copyPairUrlBtn">📋 复制免密配对链接</button>
-              <button type="button" class="btn sm" id="copyShortUrlBtn">🔗 仅复制短网址</button>
+              <button type="button" class="btn sm primary" id="copyPairUrlBtn">复制免密链接</button>
+              <button type="button" class="btn sm" id="copyShortUrlBtn">复制短网址</button>
             </div>
             ${tokRow}
           </div>
         </div>
         <div class="sop-section" style="margin-top:10px;margin-bottom:0;">
           <h4>
-            <span>🚀 原生手机 App (Kelivo / RikkaHub / Chatbox) &amp; 团队门户 (Open WebUI / Dify) 直连</span>
-            <span class="badge ok">OpenAI /v1 兼容</span>
+            <span>局域网 OpenAI /v1 与 Open WebUI 门户接入</span>
+            <button type="button" class="btn sm primary" id="copyOwuiPipeBtn">复制 Open WebUI 插件</button>
           </h4>
-          <div class="hint" style="margin:0 0 7px 0;">
-            手机拍照自动走本机离线 OCR（原图不出本机），实时查证轨迹自动渲染为原生「思考折叠框」：
-          </div>
           <div class="trace-box" style="margin-top:4px;display:flex;justify-content:space-between;align-items:center;gap:8px;word-break:break-all;">
-            <span><strong>API 地址 (Base URL)：</strong>${esc(cur.url.replace(/\/$/, '') + '/v1')}</span>
+            <span><strong>Base URL：</strong>${esc(cur.url.replace(/\/$/, '') + '/v1')}</span>
             <button type="button" class="btn sm" id="copyOaiUrlBtn">复制</button>
-          </div>
-          <div style="margin-top:6px;display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;">
-            <span><strong>模型 ID：</strong><code>pcb-agent</code>（受控脱敏 Agent） / <code>pcb-local</code>（纯离线）</span>
-            <div style="display:flex;gap:6px;">
-              <button type="button" class="btn sm" id="copyOaiModelBtn">复制模型名</button>
-              <button type="button" class="btn sm primary" id="copyOwuiPipeBtn" title="粘贴到 Open WebUI 管理员面板 Functions 中即可获得原生点击引用角标">📦 复制 Open WebUI 引用插件</button>
-            </div>
           </div>
         </div>
         ${info.firewall_hint ? `<details style="margin-top:8px;font-size:12px;color:var(--muted);">
-          <summary style="cursor:pointer;">🛡 手机扫码后打不开？查看本机防火墙放行命令</summary>
+          <summary style="cursor:pointer;">局域网打不开？查看本机防火墙放行命令</summary>
           <div class="trace-box" style="margin-top:5px;display:flex;justify-content:space-between;align-items:center;gap:8px;word-break:break-all;">
             <span>${esc(info.firewall_hint)}</span>
             <button type="button" class="btn sm" id="copyFwBtn">复制</button>
@@ -2923,9 +3065,7 @@ async function loadMobileModal() {
         p.onclick = () => { selectedIdx = parseInt(p.dataset.nidx, 10) || 0; renderQrArea(); };
       });
       const oaiUrlBtn = document.getElementById('copyOaiUrlBtn');
-      if (oaiUrlBtn) oaiUrlBtn.onclick = () => copyText(cur.url.replace(/\/$/, '') + '/v1', '已复制 OpenAI 兼容 Base URL');
-      const oaiModBtn = document.getElementById('copyOaiModelBtn');
-      if (oaiModBtn) oaiModBtn.onclick = () => copyText('pcb-agent', '已复制模型 ID: pcb-agent');
+      if (oaiUrlBtn) oaiUrlBtn.onclick = () => copyText(cur.url.replace(/\/$/, '') + '/v1', '已复制局域网 Base URL');
       const owuiBtn = document.getElementById('copyOwuiPipeBtn');
       if (owuiBtn) owuiBtn.onclick = async () => {
         try {
@@ -2938,13 +3078,13 @@ async function loadMobileModal() {
       const pairBtn = document.getElementById('copyPairUrlBtn');
       if (pairBtn) pairBtn.onclick = () => copyText(cur.pairing_url, '已复制免密配对链接');
       const shortBtn = document.getElementById('copyShortUrlBtn');
-      if (shortBtn) shortBtn.onclick = () => copyText(cur.url, '已复制短网址（需在手机端输入口令）');
+      if (shortBtn) shortBtn.onclick = () => copyText(cur.url, '已复制短网址');
       const togBtn = document.getElementById('toggleMobTokBtn');
       if (togBtn) togBtn.onclick = () => { showPlainToken = !showPlainToken; renderQrArea(); };
       const cpTok = document.getElementById('copyMobTokBtn');
       if (cpTok && info.plain_token) cpTok.onclick = () => copyText(info.plain_token, '已复制访问口令');
       const fwBtn = document.getElementById('copyFwBtn');
-      if (fwBtn && info.firewall_hint) fwBtn.onclick = () => copyText(info.firewall_hint, '已复制防火墙放行命令（管理员终端执行）');
+      if (fwBtn && info.firewall_hint) fwBtn.onclick = () => copyText(info.firewall_hint, '已复制防火墙放行命令');
     };
     renderQrArea();
   } catch (e) {
