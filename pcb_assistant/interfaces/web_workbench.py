@@ -808,7 +808,7 @@ class CloudflareTunnelManager:
             self._error = None
             self._ready_ev = threading.Event()
             kwargs: dict = {
-                "stdin": subprocess.DEVNULL,
+                "stdin": subprocess.PIPE,
                 "stdout": subprocess.PIPE,
                 "stderr": subprocess.STDOUT,
                 "text": True,
