@@ -752,7 +752,10 @@ def _build_answer_response(outcome, elapsed_ms: int, *, recalled_experience: lis
     }
 
 
-_TRYCF_URL_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com", re.IGNORECASE)
+_TUNNEL_URL_RE = re.compile(
+    r"https://[a-z0-9.-]+\.(?:lhr\.life|trycloudflare\.com|pinggy\.link|pinggy\.io)",
+    re.IGNORECASE,
+)
 
 
 def _find_cloudflared_binary() -> str | None:
@@ -770,13 +773,25 @@ def _find_cloudflared_binary() -> str | None:
     return None
 
 
+def _find_ssh_binary() -> str | None:
+    found = shutil.which("ssh")
+    if found:
+        return found
+    if os.name == "nt":
+        win_ssh = Path(r"C:\Windows\System32\OpenSSH\ssh.exe")
+        if win_ssh.is_file():
+            return str(win_ssh)
+    return None
+
+
 class CloudflareTunnelManager:
-    """Manages an optional local cloudflared Quick Tunnel for 1-click HTTPS mobile access."""
+    """Manages a 1-click HTTPS reverse tunnel (auto-cascade: localhost.run SSH -> cloudflared)."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._proc: subprocess.Popen | None = None
         self._url: str | None = None
+        self._provider: str | None = None
         self._error: str | None = None
         self._ready_ev = threading.Event()
         atexit.register(self.stop)
@@ -785,18 +800,15 @@ class CloudflareTunnelManager:
         with self._lock:
             return self._proc is not None and self._proc.poll() is None
 
-    def start(self, local_port: int, *, wait_seconds: float = 16.0) -> dict:
-        exe = _find_cloudflared_binary()
-        if not exe:
-            raise CatalogError("cloudflared_not_installed")
+    def _spawn_provider(self, provider: str, cmd: list[str], *, wait_seconds: float) -> tuple[str | None, str | None]:
         with self._lock:
-            if self._proc is not None and self._proc.poll() is None and self._url:
-                return {"url": self._url, "running": True}
             self._stop_locked()
             self._url = None
+            self._provider = provider
             self._error = None
             self._ready_ev = threading.Event()
             kwargs: dict = {
+                "stdin": subprocess.DEVNULL,
                 "stdout": subprocess.PIPE,
                 "stderr": subprocess.STDOUT,
                 "text": True,
@@ -806,10 +818,7 @@ class CloudflareTunnelManager:
             }
             if os.name == "nt" and hasattr(subprocess, "CREATE_NO_WINDOW"):
                 kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
-            proc = subprocess.Popen(
-                [exe, "tunnel", "--url", f"http://127.0.0.1:{int(local_port)}", "--no-autoupdate"],
-                **kwargs,
-            )
+            proc = subprocess.Popen(cmd, **kwargs)
             self._proc = proc
             ev = self._ready_ev
 
@@ -823,7 +832,7 @@ class CloudflareTunnelManager:
                             last_lines.append(line)
                             if len(last_lines) > 12:
                                 last_lines.pop(0)
-                        m = _TRYCF_URL_RE.search(line)
+                        m = _TUNNEL_URL_RE.search(line)
                         if m:
                             with self._lock:
                                 if self._proc is proc:
@@ -832,7 +841,7 @@ class CloudflareTunnelManager:
                 finally:
                     with self._lock:
                         if self._proc is proc and not self._url:
-                            self._error = " | ".join(last_lines[-2:]) or "cloudflared_exited"
+                            self._error = " | ".join(last_lines[-2:]) or f"{provider}_exited"
                             ev.set()
 
             threading.Thread(target=_reader, daemon=True).start()
@@ -840,15 +849,55 @@ class CloudflareTunnelManager:
         ev.wait(timeout=wait_seconds)
         with self._lock:
             if self._url and self._proc is not None and self._proc.poll() is None:
-                return {"url": self._url, "running": True}
-            err = self._error or "tunnel_startup_timeout"
+                return (self._url, None)
+            err = self._error or f"{provider}_timeout"
             self._stop_locked()
-            raise CatalogError(f"tunnel_start_failed:{err[:160]}")
+            return (None, err)
+
+    def start(self, local_port: int, *, wait_seconds: float = 12.0) -> dict:
+        with self._lock:
+            if self._proc is not None and self._proc.poll() is None and self._url:
+                return {"url": self._url, "provider": self._provider, "running": True}
+
+        candidates: list[tuple[str, list[str]]] = []
+        ssh_exe = _find_ssh_binary()
+        if ssh_exe:
+            candidates.append((
+                "localhost.run",
+                [
+                    ssh_exe,
+                    "-o", "StrictHostKeyChecking=no",
+                    "-o", "UserKnownHostsFile=/dev/null" if os.name != "nt" else "UserKnownHostsFile=NUL",
+                    "-o", "ConnectTimeout=8",
+                    "-o", "ServerAliveInterval=30",
+                    "-o", "ServerAliveCountMax=3",
+                    "-o", "BatchMode=yes",
+                    "-R", f"80:127.0.0.1:{int(local_port)}",
+                    "nokey@localhost.run",
+                ],
+            ))
+        cf_exe = _find_cloudflared_binary()
+        if cf_exe:
+            candidates.append((
+                "cloudflared",
+                [cf_exe, "tunnel", "--url", f"http://127.0.0.1:{int(local_port)}", "--no-autoupdate"],
+            ))
+        if not candidates:
+            raise CatalogError("no_tunnel_tool_installed")
+
+        errors: list[str] = []
+        for provider, cmd in candidates:
+            url, err = self._spawn_provider(provider, cmd, wait_seconds=wait_seconds)
+            if url:
+                return {"url": url, "provider": provider, "running": True}
+            errors.append(f"{provider}: {err}")
+        raise CatalogError(f"tunnel_start_failed:{' ; '.join(errors)[:180]}")
 
     def _stop_locked(self) -> None:
         proc = self._proc
         self._proc = None
         self._url = None
+        self._provider = None
         if proc is not None:
             try:
                 if proc.poll() is None:
@@ -865,10 +914,11 @@ class CloudflareTunnelManager:
             self._stop_locked()
 
     def status(self, *, api_token: str | None = None, include_secret: bool = False) -> dict:
-        exe = _find_cloudflared_binary()
+        installed = bool(_find_ssh_binary() or _find_cloudflared_binary())
         with self._lock:
             running = self._proc is not None and self._proc.poll() is None
             url = self._url if running else None
+            provider = self._provider if running else None
             err = self._error
         pairing_url = None
         qr_svg = None
@@ -881,8 +931,9 @@ class CloudflareTunnelManager:
             except ValueError:
                 qr_svg = None
         return {
-            "installed": bool(exe),
+            "installed": installed,
             "running": running,
+            "provider": provider,
             "url": url,
             "pairing_url": pairing_url,
             "v1_base_url": v1_base_url,
@@ -1008,11 +1059,16 @@ def create_server(
             self._send_bytes(status, "application/json; charset=utf-8", body)
 
         def _is_direct_local(self) -> bool:
-            """True only for genuine local PC requests, never for Cloudflare/proxied traffic."""
+            """True only for genuine local PC requests, never for tunneled/proxied traffic."""
             if self.client_address[0] not in LOOPBACK_HOSTS:
                 return False
-            for h in ("Cf-Connecting-Ip", "Cf-Ray", "X-Forwarded-For", "X-Forwarded-Host"):
+            for h in ("Cf-Connecting-Ip", "Cf-Ray", "X-Forwarded-For", "X-Forwarded-Host", "X-Real-Ip"):
                 if self.headers.get(h):
+                    return False
+            host_hdr = (self.headers.get("Host") or "").strip().lower()
+            if host_hdr:
+                host_only = host_hdr.split(":", 1)[0]
+                if host_only not in ("127.0.0.1", "localhost", "[::1]", "::1"):
                     return False
             return True
 
