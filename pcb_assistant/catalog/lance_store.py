@@ -604,6 +604,16 @@ def build_lance_index(
             except Exception:
                 pass
 
+        # Compact small batch fragments & prune pre-compaction snapshots
+        try:
+            from datetime import timedelta
+            chunks_tbl.optimize(cleanup_older_than=timedelta(seconds=0))
+        except Exception:
+            try:
+                chunks_tbl.optimize()
+            except Exception:
+                pass
+
     meta = {
         "schema_version": LANCE_SCHEMA_VERSION,
         "backend": resolved_backend,
