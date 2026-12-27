@@ -179,7 +179,7 @@ class OnnxBgeEncoder:
         *,
         is_query: bool = False,
         batch_size: int = 32,
-        max_length: int = 256,
+        max_length: int = 192,
     ) -> np.ndarray:
         if not texts:
             return np.zeros((0, self.dim), dtype=np.float32)
@@ -187,9 +187,13 @@ class OnnxBgeEncoder:
             (BGE_ZH_QUERY_PREFIX + (t or "")) if is_query else (t or "")
             for t in texts
         ]
-        chunks: list[np.ndarray] = []
-        for start in range(0, len(prepared), max(1, batch_size)):
-            batch = prepared[start : start + batch_size]
+        n = len(prepared)
+        # Sort by character length so batches minimize padding waste (O(L^2) attention speedup on CPU)
+        order = sorted(range(n), key=lambda i: len(prepared[i]))
+        out = np.empty((n, self.dim), dtype=np.float32)
+        for start in range(0, n, max(1, batch_size)):
+            idxs = order[start : start + batch_size]
+            batch = [prepared[i] for i in idxs]
             input_ids, attention_mask, token_type_ids = self.tokenizer.encode_batch(
                 batch, max_length=max_length
             )
@@ -205,8 +209,10 @@ class OnnxBgeEncoder:
             cls_emb = hidden[:, 0, :].astype(np.float32) if hidden.ndim == 3 else hidden.astype(np.float32)
             norms = np.linalg.norm(cls_emb, axis=1, keepdims=True)
             norms = np.where(norms > 1e-12, norms, 1.0)
-            chunks.append(cls_emb / norms)
-        return np.vstack(chunks)
+            normed = cls_emb / norms
+            for row_i, orig_i in enumerate(idxs):
+                out[orig_i] = normed[row_i]
+        return out
 
 
 def onnx_model_available(model_dir: Path = DEFAULT_ONNX_MODEL_DIR) -> bool:

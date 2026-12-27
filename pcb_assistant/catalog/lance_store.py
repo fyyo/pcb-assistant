@@ -147,9 +147,9 @@ def chunk_document_text(
     text: str,
     *,
     doc_type: str = "KNOWLEDGE",
-    target_chars: int = 520,
+    target_chars: int = 760,
     overlap_chars: int = 80,
-    max_chunks_per_doc: int = 16,
+    max_chunks_per_doc: int = 10,
 ) -> list[dict]:
     """Split a parent document into clean Parent-Child semantic & header-bound table chunks.
 
