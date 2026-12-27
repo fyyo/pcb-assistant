@@ -29,6 +29,11 @@ attachments = [
     "pypdfium2>=4,<6",
     "rapidocr-onnxruntime>=1.4.4,<2; python_version < '3.13'",
 ]
+lancedb = [
+    "lancedb>=0.25,<1",
+    "onnxruntime>=1.19,<2",
+    "numpy>=1.26,<3",
+]
 
 [project.scripts]
 pcb-assistant = "pcb_assistant.catalog.cli:main"

@@ -1119,6 +1119,7 @@ def create_server(
                     return
                 if path == "/api/storage-status":
                     import pcb_assistant.catalog.delta as catalog_delta
+                    import pcb_assistant.catalog.lance_store as lance_store
                     import pcb_assistant.catalog.vectors as catalog_vectors
                     base_db = state.catalog_directory / "catalog.sqlite3"
                     self._send_json(HTTPStatus.OK, {
@@ -1126,6 +1127,7 @@ def create_server(
                             "catalog_version": phase6_mcp.catalog_version(state.catalog_directory),
                             "bytes": base_db.stat().st_size if base_db.is_file() else 0,
                         },
+                        "lancedb": lance_store.lance_status(state.catalog_directory),
                         "sidecar_vectors": catalog_vectors.sidecar_status(state.catalog_directory),
                         "delta_overlay": catalog_delta.delta_status(state.catalog_directory),
                     })
@@ -1279,7 +1281,7 @@ def create_server(
             try:
                 is_upload = bool(
                     (_CASE_PATH_RE.fullmatch(path) and path.endswith("/files"))
-                    or path in ("/api/delta/import", "/v1/chat/completions")
+                    or path in ("/api/delta/import", "/api/lance/import", "/v1/chat/completions")
                 )
                 body = self._read_json(
                     max_bytes=MAX_UPLOAD_BODY_BYTES if is_upload else MAX_REQUEST_BODY_BYTES
@@ -1405,8 +1407,8 @@ def create_server(
                         "pairing_urls": pairing_urls,
                     })
                     return
-                if path == "/api/delta/import":
-                    import pcb_assistant.catalog.delta as catalog_delta
+                if path in ("/api/delta/import", "/api/lance/import"):
+                    import pcb_assistant.catalog.lance_store as lance_store
                     filename = str(body.get("filename") or "").strip()
                     raw_b64 = body.get("content_base64")
                     if not filename or not isinstance(raw_b64, str) or not raw_b64.strip():
@@ -1415,23 +1417,23 @@ def create_server(
                         raw_bytes = base64.b64decode(raw_b64, validate=True)
                     except (ValueError, TypeError) as exc:
                         raise CatalogError("invalid_delta_base64") from exc
-                    receipt = catalog_delta.delta_ingest_bytes(
+                    receipt = lance_store.lance_ingest_bytes(
                         state.catalog_directory,
-                        filename,
-                        raw_bytes,
+                        filename=filename,
+                        raw_bytes=raw_bytes,
                         title=body.get("title"),
                         doc_type=str(body.get("doc_type") or "KNOWLEDGE"),
                     )
                     self._send_json(HTTPStatus.OK, receipt)
                     return
-                if path == "/api/vectors/build":
-                    import pcb_assistant.catalog.vectors as catalog_vectors
-                    backend = str(body.get("backend") or "local_semantic_hash")
+                if path in ("/api/vectors/build", "/api/lance/build"):
+                    import pcb_assistant.catalog.lance_store as lance_store
+                    backend = str(body.get("backend") or "auto")
                     limit = body.get("limit")
-                    receipt = catalog_vectors.build_sidecar_index(
+                    receipt = lance_store.build_lance_index(
                         state.catalog_directory,
                         backend=backend,
-                        limit=int(limit) if isinstance(limit, int) and limit > 0 else None,
+                        max_docs=int(limit) if isinstance(limit, int) and limit > 0 else None,
                     )
                     self._send_json(HTTPStatus.OK, receipt)
                     return
@@ -1812,6 +1814,15 @@ def main(argv=None) -> int:
         try:
             import jieba
             jieba.initialize()
+        except Exception:
+            pass
+        try:
+            import pcb_assistant.catalog.embeddings as catalog_embeddings
+            import pcb_assistant.catalog.lance_store as lance_store
+            if lance_store.lance_path(catalog_dir).is_dir():
+                lance_store.lance_status(catalog_dir)
+            if catalog_embeddings.onnx_model_available():
+                catalog_embeddings.get_onnx_encoder()
         except Exception:
             pass
         try:

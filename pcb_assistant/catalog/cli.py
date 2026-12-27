@@ -354,65 +354,130 @@ def search(directory: Path, query: str = "", *, doc_type=None, source_type=None,
             results.append(entry)
 
     hybrid_reranked = False
+    used_lancedb = False
     if query.strip() and query_mode == "fulltext" and offset == 0:
+        import pcb_assistant.catalog.lance_store as lance_store
         import pcb_assistant.catalog.vectors as catalog_vectors
 
-        if catalog_vectors.sidecar_path(directory).is_file():
+        sem_hits: list[tuple[str, float]] = []
+        lance_previews: dict[str, str] = {}
+        lance_delta_hits: list[dict] = []
+
+        if lance_store.lance_path(directory).is_dir():
+            try:
+                l_cat_hits, lance_delta_hits = lance_store.lance_search(
+                    directory,
+                    query,
+                    doc_type=doc_type,
+                    source_type=source_type,
+                    limit=max(limit * 2, 20),
+                )
+                if l_cat_hits or lance_delta_hits:
+                    used_lancedb = True
+                for item in l_cat_hits:
+                    sem_hits.append((item["doc_id"], float(item["score"])))
+                    if item.get("chunk_preview"):
+                        lance_previews[item["doc_id"]] = str(item["chunk_preview"])
+            except Exception:
+                sem_hits = []
+                lance_delta_hits = []
+
+        if not used_lancedb and catalog_vectors.sidecar_path(directory).is_file():
             sem_hits = catalog_vectors.semantic_search(
                 directory, query, limit=max(limit * 2, 20)
             )
-            if sem_hits:
-                hybrid_reranked = True
-                by_id = {item["doc_id"]: item for item in results}
-                missing_ids = [doc_id for doc_id, _sim in sem_hits if doc_id not in by_id]
-                if missing_ids:
-                    placeholders = ",".join("?" for _ in missing_ids)
-                    conds = [f"d.doc_id IN ({placeholders})"]
-                    extra_params: list = list(missing_ids)
-                    if doc_type:
-                        conds.append("d.type=?")
-                        extra_params.append(doc_type)
-                    if source_type:
-                        conds.append("d.source_type=?")
-                        extra_params.append(source_type)
-                    if source_version is not None:
-                        conds.append("d.source_version=?")
-                        extra_params.append(source_version)
-                    if content_status is not None:
-                        conds.append("d.content_status=?")
-                        extra_params.append(content_status)
-                    with closing(connect_readonly(directory)) as conn2:
-                        extra_sql = f"""
-                            SELECT d.doc_id,d.type,d.source_type,d.title,d.source_version,d.source_path,
-                                   d.locator_json,d.evidence_status,d.independently_verified,d.content_status,
-                                   d.format,d.extraction_method,d.duplicate_group_id,1 AS matching_duplicates,
-                                   0.0 AS score,COALESCE(c.normalized_text,c.original_text) AS search_text
-                            FROM documents d JOIN contents c USING(content_id)
-                            WHERE {' AND '.join(conds)}
-                        """
-                        for row in conn2.execute(extra_sql, extra_params):
-                            entry = dict(row)
-                            entry["preview"] = _context_preview(entry.pop("search_text"), match_terms)
-                            entry["locator"] = json.loads(entry.pop("locator_json"))
-                            entry["independently_verified"] = bool(entry["independently_verified"])
-                            entry["tags"] = [dict(tag) for tag in conn2.execute(
-                                "SELECT DISTINCT t.tag_id,t.label FROM document_tags dt JOIN tags t USING(tag_id) WHERE dt.doc_id=? ORDER BY t.tag_id",
-                                (row["doc_id"],),
-                            )]
-                            by_id[entry["doc_id"]] = entry
-                fused = catalog_vectors.rrf_fuse_ids(
-                    [item["doc_id"] for item in results],
-                    [(doc_id, sim) for doc_id, sim in sem_hits if doc_id in by_id],
-                )
-                merged_results = []
-                for doc_id, rrf_score in fused:
-                    if doc_id in by_id:
-                        item = dict(by_id[doc_id])
-                        item["rrf_score"] = round(rrf_score, 6)
-                        merged_results.append(item)
-                added_count = sum(1 for doc_id, _ in fused if doc_id not in {r["doc_id"] for r in results} and doc_id in by_id)
-                total += added_count
-                results = merged_results[:limit]
+
+        if sem_hits:
+            hybrid_reranked = True
+            by_id = {item["doc_id"]: item for item in results}
+            missing_ids = [doc_id for doc_id, _sim in sem_hits if doc_id not in by_id]
+            if missing_ids:
+                placeholders = ",".join("?" for _ in missing_ids)
+                conds = [f"d.doc_id IN ({placeholders})"]
+                extra_params: list = list(missing_ids)
+                if doc_type:
+                    conds.append("d.type=?")
+                    extra_params.append(doc_type)
+                if source_type:
+                    conds.append("d.source_type=?")
+                    extra_params.append(source_type)
+                if source_version is not None:
+                    conds.append("d.source_version=?")
+                    extra_params.append(source_version)
+                if content_status is not None:
+                    conds.append("d.content_status=?")
+                    extra_params.append(content_status)
+                with closing(connect_readonly(directory)) as conn2:
+                    extra_sql = f"""
+                        SELECT d.doc_id,d.type,d.source_type,d.title,d.source_version,d.source_path,
+                               d.locator_json,d.evidence_status,d.independently_verified,d.content_status,
+                               d.format,d.extraction_method,d.duplicate_group_id,1 AS matching_duplicates,
+                               0.0 AS score,COALESCE(c.normalized_text,c.original_text) AS search_text
+                        FROM documents d JOIN contents c USING(content_id)
+                        WHERE {' AND '.join(conds)}
+                    """
+                    for row in conn2.execute(extra_sql, extra_params):
+                        entry = dict(row)
+                        entry["preview"] = lance_previews.get(row["doc_id"]) or _context_preview(
+                            entry.pop("search_text"), match_terms
+                        )
+                        entry.pop("search_text", None)
+                        entry["locator"] = json.loads(entry.pop("locator_json"))
+                        entry["independently_verified"] = bool(entry["independently_verified"])
+                        entry["tags"] = [dict(tag) for tag in conn2.execute(
+                            "SELECT DISTINCT t.tag_id,t.label FROM document_tags dt JOIN tags t USING(tag_id) WHERE dt.doc_id=? ORDER BY t.tag_id",
+                            (row["doc_id"],),
+                        )]
+                        by_id[entry["doc_id"]] = entry
+            fused = catalog_vectors.rrf_fuse_ids(
+                [item["doc_id"] for item in results],
+                [(doc_id, sim) for doc_id, sim in sem_hits if doc_id in by_id],
+            )
+            merged_results = []
+            for doc_id, rrf_score in fused:
+                if doc_id in by_id:
+                    item = dict(by_id[doc_id])
+                    if doc_id in lance_previews:
+                        item["preview"] = lance_previews[doc_id]
+                    item["rrf_score"] = round(rrf_score, 6)
+                    merged_results.append(item)
+            added_count = sum(1 for doc_id, _ in fused if doc_id not in {r["doc_id"] for r in results} and doc_id in by_id)
+            total += added_count
+            results = merged_results[:limit]
+
+        if lance_delta_hits:
+            seen_ids = {item["doc_id"] for item in results}
+            new_lance_delta = []
+            for dhit in lance_delta_hits:
+                did = dhit["doc_id"]
+                if did in seen_ids:
+                    continue
+                full_doc = lance_store.lance_document(directory, did)
+                if full_doc is None:
+                    continue
+                new_lance_delta.append({
+                    "doc_id": did,
+                    "type": full_doc["type"],
+                    "source_type": full_doc["source_type"],
+                    "title": full_doc["title"],
+                    "source_version": full_doc["source_version"],
+                    "source_path": full_doc["source_path"],
+                    "locator": full_doc["locator"],
+                    "evidence_status": full_doc["evidence_status"],
+                    "independently_verified": False,
+                    "content_status": full_doc["content_status"],
+                    "format": full_doc["format"],
+                    "extraction_method": full_doc["extraction_method"],
+                    "duplicate_group_id": full_doc["duplicate_group_id"],
+                    "matching_duplicates": 1,
+                    "score": dhit["score"],
+                    "preview": dhit.get("chunk_preview") or full_doc["original_text"][:240],
+                    "tags": full_doc.get("tags") or [],
+                    "source_origin": "delta",
+                })
+            if new_lance_delta:
+                total += len(new_lance_delta)
+                results = (new_lance_delta + results)[:limit]
 
     if query_mode == "fulltext" and offset == 0:
         import pcb_assistant.catalog.delta as catalog_delta
@@ -467,7 +532,11 @@ def document(directory: Path, doc_id: str) -> dict:
             WHERE d.doc_id=?""", (doc_id,)).fetchone()
         if row is None:
             import pcb_assistant.catalog.delta as catalog_delta
+            import pcb_assistant.catalog.lance_store as lance_store
 
+            lance_entry = lance_store.lance_document(directory, doc_id)
+            if lance_entry is not None:
+                return lance_entry
             delta_entry = catalog_delta.delta_document(directory, doc_id)
             if delta_entry is not None:
                 return delta_entry
@@ -881,6 +950,20 @@ def main() -> int:
     doctor_parser.add_argument("--probe-llm", action="store_true",
                                help="Send a minimal zero-data connectivity probe to the active LLM profile")
     doctor_parser.add_argument("--agent-config", type=Path, default=None)
+    lance_build_parser = commands.add_parser(
+        "lance-build", help="Build unified LanceDB Parent-Child + ONNX vector index (<catalog>/lancedb)")
+    lance_build_parser.add_argument("--backend", choices=("auto", "onnx_bge", "local_semantic_hash", "openai_compatible"),
+                                    default="auto")
+    lance_build_parser.add_argument("--limit", type=int, default=None)
+    lance_build_parser.add_argument("--base-url", default="")
+    lance_build_parser.add_argument("--model", default="")
+    commands.add_parser("lance-status", help="Show unified LanceDB Parent-Child + Vector store status")
+    lance_add_parser = commands.add_parser(
+        "lance-add", help="Hot-import one local file directly into unified LanceDB store")
+    lance_add_parser.add_argument("file_path", type=Path)
+    lance_add_parser.add_argument("--title", default=None)
+    lance_add_parser.add_argument("--type", dest="doc_type", choices=DOCUMENT_TYPES, default="KNOWLEDGE")
+    lance_add_parser.add_argument("--tag", action="append", default=[])
     vec_build_parser = commands.add_parser(
         "vectors-build", help="Build external Sidecar semantic vector index (sidecar_vectors.sqlite3)")
     vec_build_parser.add_argument("--backend", choices=("local_semantic_hash", "openai_compatible"),
@@ -1101,6 +1184,29 @@ def main() -> int:
             if args.auto_port:
                 web_argv.append("--auto-port")
             return web_main(web_argv)
+        elif args.command == "lance-build":
+            import pcb_assistant.catalog.lance_store as lance_store
+            result = lance_store.build_lance_index(
+                args.catalog,
+                backend=args.backend,
+                max_docs=args.limit,
+                base_url=args.base_url,
+                model=args.model,
+            )
+        elif args.command == "lance-status":
+            import pcb_assistant.catalog.lance_store as lance_store
+            result = lance_store.lance_status(args.catalog)
+        elif args.command == "lance-add":
+            import pcb_assistant.catalog.lance_store as lance_store
+            file_p = Path(args.file_path).expanduser().resolve()
+            result = lance_store.lance_ingest_bytes(
+                args.catalog,
+                filename=file_p.name,
+                raw_bytes=file_p.read_bytes(),
+                title=args.title,
+                doc_type=args.doc_type,
+                tags=list(args.tag or ()),
+            )
         elif args.command == "vectors-build":
             import pcb_assistant.catalog.vectors as catalog_vectors
             result = catalog_vectors.build_sidecar_index(
