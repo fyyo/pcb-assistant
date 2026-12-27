@@ -188,17 +188,24 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
     background: var(--panel); border: 1px solid var(--border); border-bottom-left-radius: 4px; width: 100%;
     box-shadow: var(--shadow-sm);
   }
-  .md h2, .md h3 { margin: 12px 0 6px 0; font-size: 14.5px; border-bottom: 1px solid #f1f5f9; padding-bottom: 4px; }
+  .md h2 { margin: 13px 0 7px 0; font-size: 14.5px; border-bottom: 1px solid #f1f5f9; padding-bottom: 4px; color: var(--text); }
+  .md h3 { margin: 10px 0 5px 0; font-size: 13.5px; color: #1e3a8a; }
   .md h2:first-child, .md h3:first-child { margin-top: 0; }
   .md p { margin: 6px 0; }
-  .md ul { margin: 6px 0; padding-left: 20px; }
+  .md ul, .md ol { margin: 6px 0; padding-left: 20px; }
   .md li { margin: 4px 0; }
-  .cite-pill {
-    display: inline-block; padding: 1px 6px; margin: 0 2px; border-radius: 5px;
-    background: var(--accent-soft); color: var(--accent); border: 1px solid #bfdbfe;
-    font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11px; cursor: pointer;
+  .md blockquote {
+    margin: 8px 0 4px 0; padding: 7px 11px; border-left: 3px solid #93c5fd;
+    background: var(--panel-alt); border-radius: 0 7px 7px 0; font-size: 12.5px; color: var(--muted);
   }
-  .cite-pill:hover { background: #dbeafe; }
+  .cite-pill {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 22px; padding: 0 6px; height: 19px; margin: 0 2px; border-radius: 999px;
+    background: var(--accent-soft); color: var(--accent); border: 1px solid #bfdbfe;
+    font-weight: 700; font-size: 11px; cursor: pointer; vertical-align: baseline;
+    transition: background .15s, transform .08s;
+  }
+  .cite-pill:hover { background: var(--accent); color: #fff; border-color: var(--accent); }
   .meta-bar {
     margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--border);
     font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: space-between;
@@ -866,38 +873,61 @@ function newCaseId() {
   return `CASE_${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
 }
 
-function renderMarkdown(text) {
+function renderMarkdown(text, citations = []) {
+  const citeMap = {};
+  (citations || []).forEach((c, i) => {
+    const id = c.excerpt_id || c.citation_id;
+    if (id) {
+      citeMap[id] = {
+        num: c.ref_num || (i + 1),
+        tip: `${c.display_title || c.title || '来源'}：${String(c.display_text || c.text || '').slice(0, 110)}`,
+      };
+    }
+  });
+  let nextAutoNum = Object.keys(citeMap).length + 1;
   const lines = String(text || '').replace(/\r\n/g, '\n').split('\n');
   let html = '';
-  let inList = false;
+  let listTag = '';
+  const closeList = () => {
+    if (listTag) { html += `</${listTag}>`; listTag = ''; }
+  };
   const formatInline = (raw) => {
     let s = esc(raw);
     s = s.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-    s = s.replace(/\[(EXC_[0-9a-f]{24})\]/g,
-      '<button type="button" class="cite-pill" data-cite="$1">$1</button>');
+    s = s.replace(/\[(EXC_[0-9a-f]{24})\]/g, (_m, cid) => {
+      if (!citeMap[cid]) citeMap[cid] = { num: nextAutoNum++, tip: cid };
+      const info = citeMap[cid];
+      return `<button type="button" class="cite-pill" data-cite="${cid}" title="${esc(info.tip)}">[${info.num}]</button>`;
+    });
     return s;
   };
   for (const line of lines) {
     const t = line.trim();
     if (!t) {
-      if (inList) { html += '</ul>'; inList = false; }
+      closeList();
       continue;
     }
     if (t.startsWith('## ')) {
-      if (inList) { html += '</ul>'; inList = false; }
+      closeList();
       html += '<h2>' + formatInline(t.slice(3)) + '</h2>';
     } else if (t.startsWith('### ')) {
-      if (inList) { html += '</ul>'; inList = false; }
+      closeList();
       html += '<h3>' + formatInline(t.slice(4)) + '</h3>';
+    } else if (t.startsWith('> ')) {
+      closeList();
+      html += '<blockquote>' + formatInline(t.slice(2)) + '</blockquote>';
     } else if (t.startsWith('- ')) {
-      if (!inList) { html += '<ul>'; inList = true; }
+      if (listTag !== 'ul') { closeList(); html += '<ul>'; listTag = 'ul'; }
       html += '<li>' + formatInline(t.slice(2)) + '</li>';
+    } else if (/^\d+\.\s+/.test(t)) {
+      if (listTag !== 'ol') { closeList(); html += '<ol>'; listTag = 'ol'; }
+      html += '<li>' + formatInline(t.replace(/^\d+\.\s+/, '')) + '</li>';
     } else {
-      if (inList) { html += '</ul>'; inList = false; }
+      closeList();
       html += '<p>' + formatInline(t) + '</p>';
     }
   }
-  if (inList) html += '</ul>';
+  closeList();
   return '<div class="md">' + html + '</div>';
 }
 
@@ -1238,7 +1268,7 @@ function renderChat() {
     const canFeedback = /^[0-9a-f]{64}$/.test(turn.result_fingerprint || '');
     a.innerHTML = `<div class="bubble">
         ${recallHtml}
-        ${renderMarkdown(turn.answer)}
+        ${renderMarkdown(turn.answer, turn.citations)}
         ${chipsHtml}
         ${traceHtml}
         <div class="meta-bar">
@@ -1514,20 +1544,25 @@ function renderInspector() {
 
   if (state.activeTab === 'citations') {
     if (!state.lastCitations.length) {
-      body.innerHTML = '<div class="hint" style="padding:20px;text-align:center;">暂无引用摘录。点击回答中的 EXC 编号可在此定位原文。</div>';
+      body.innerHTML = '<div class="hint" style="padding:20px;text-align:center;">暂无引用摘录。点击回答中的 [1]、[2] 角标可在此定位原文。</div>';
       return;
     }
-    body.innerHTML = state.lastCitations.map(c => {
+    body.innerHTML = state.lastCitations.map((c, idx) => {
       const id = c.excerpt_id || c.citation_id || '';
+      const num = c.ref_num || (idx + 1);
       const hl = state.highlightedCite === id ? ' highlight' : '';
       const docBtn = c.doc_id
-        ? `<button type="button" class="btn sm open-doc-btn" data-doc="${esc(c.doc_id)}">📖 全文与附件</button>`
+        ? `<button type="button" class="btn sm open-doc-btn" data-doc="${esc(c.doc_id)}">📖 阅读完整原文与附件</button>`
         : '';
+      const dispTitle = c.display_title || c.title || '本地资料';
+      const dispText = c.display_text || c.text || '（点击下方按钮读取完整正文）';
       return `<div class="cite-card${hl}" id="card_${esc(id)}">
-        <div class="chead"><span>${esc(id)}</span><span>${esc(c.source_type || '')}</span></div>
-        <div class="ctitle">${esc(c.title || '未命名来源')}</div>
-        <div class="ctext">${esc(c.text || '（点击下方按钮读取完整正文）')}</div>
-        ${docBtn ? `<div style="margin-top:7px;display:flex;justify-content:flex-end;">${docBtn}</div>` : ''}
+        <div class="chead">
+          <span>[${num}] ${esc(dispTitle)}</span>
+          <span style="font-weight:400;color:var(--muted);font-size:10.5px;">${esc(c.source_type || id.slice(0, 12))}</span>
+        </div>
+        <div class="ctext" style="margin-top:6px;">${esc(dispText)}</div>
+        ${docBtn ? `<div style="margin-top:8px;display:flex;justify-content:space-between;align-items:center;"><span style="font-size:10.5px;color:var(--muted);font-family:monospace;">${esc(id.slice(0, 16))}…</span>${docBtn}</div>` : ''}
       </div>`;
     }).join('');
     body.querySelectorAll('.open-doc-btn').forEach(btn => {
@@ -1752,6 +1787,7 @@ async function sendQuestion() {
       state.activeCase = await api('/api/cases/' + encodeURIComponent(state.activeCaseId));
       if (state.activeCase.turns && state.activeCase.turns.length) {
         const last = state.activeCase.turns[state.activeCase.turns.length - 1];
+        last.answer = turn.answer;
         last.citations = turn.citations;
         last.recalled_experience = turn.recalled_experience;
         last.elapsed_ms = turn.elapsed_ms;

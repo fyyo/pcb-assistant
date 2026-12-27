@@ -34,6 +34,7 @@ import pcb_assistant.catalog.feedback as pilot_feedback
 import pcb_assistant.config as runtime_config
 import pcb_assistant.interfaces.mcp as phase6_mcp
 import pcb_assistant.interfaces.openai_gateway as openai_gateway
+import pcb_assistant.interfaces.presentation as presentation
 import pcb_assistant.interfaces.qrcode_svg as qrcode_svg
 import pcb_assistant.interfaces.workbench as workbench
 from pcb_assistant.interfaces.workbench_ui import WORKBENCH_HTML
@@ -536,19 +537,22 @@ def _render_case_markdown_text(case_data: dict) -> str:
     turns = case_data.get("turns") or []
     lines.append("## 排查回合记录")
     for idx, turn in enumerate(turns, start=1):
+        cits = turn.get("citations") or []
+        ans_md, _ = presentation.replace_exc_with_numbered_badges(str(turn.get("answer") or ""), cits)
         lines.extend([
             f"### 第 {idx} 轮（{turn.get('route') or 'unknown'} / {turn.get('answer_mode') or 'unknown'}）",
             f"**问题**：{turn.get('question', '')}",
             "",
-            turn.get("answer", ""),
+            ans_md,
             "",
         ])
-        cits = turn.get("citations") or []
         if cits:
             lines.append("**引用清单**：")
-            for cit in cits:
+            for c_idx, cit in enumerate(cits, start=1):
+                num = cit.get("ref_num") or c_idx
+                title = cit.get("display_title") or presentation.clean_source_title(str(cit.get("title") or ""))
                 lines.append(
-                    f"- `{cit.get('excerpt_id')}` · {cit.get('source_type') or ''} · {cit.get('title') or ''}"
+                    f"- **[{num}]** {title} · {cit.get('source_type') or ''} (`{cit.get('excerpt_id')}`)"
                 )
             lines.append("")
     return "\n".join(lines).rstrip() + "\n"
@@ -607,16 +611,19 @@ def _render_case_8d_html(case_data: dict) -> str:
     )
     turn_blocks = []
     for idx, t in enumerate(turns, start=1):
+        turn_cits = t.get("citations") or []
+        ans_clean, _ = presentation.replace_exc_with_numbered_badges(str(t.get("answer") or ""), turn_cits)
         cits = "".join(
-            f"<li><code>{esc(str(c.get('excerpt_id') or ''))}</code> · "
-            f"{esc(str(c.get('source_type') or ''))} · {esc(str(c.get('title') or ''))}</li>"
-            for c in (t.get("citations") or [])
+            f"<li><strong>[{esc(str(c.get('ref_num') or i))}]</strong> "
+            f"{esc(str(c.get('display_title') or presentation.clean_source_title(str(c.get('title') or ''))))} · "
+            f"{esc(str(c.get('source_type') or ''))} <code>({esc(str(c.get('excerpt_id') or ''))})</code></li>"
+            for i, c in enumerate(turn_cits, start=1)
         )
         turn_blocks.append(
             f"<div class='turn-box'>"
             f"<h4>第 {idx} 轮（{esc(str(t.get('route') or '-'))} / {esc(str(t.get('answer_mode') or '-'))}）</h4>"
             f"<p><strong>现场提问：</strong>{esc(str(t.get('question') or ''))}</p>"
-            f"<pre class='ans-pre'>{esc(str(t.get('answer') or ''))}</pre>"
+            f"<pre class='ans-pre'>{esc(ans_clean)}</pre>"
             + (f"<div><strong>证据引用清单：</strong><ul>{cits}</ul></div>" if cits else "")
             + "</div>"
         )
@@ -724,6 +731,13 @@ def _render_case_8d_html(case_data: dict) -> str:
 
 def _build_answer_response(outcome, elapsed_ms: int, *, recalled_experience: list[dict] | None = None) -> dict:
     sanitized_result = phase6_mcp.sanitize_payload(outcome.result)
+    polished_answer, polished_citations = presentation.polish_answer_for_ui(
+        str(sanitized_result.get("answer") or ""),
+        sanitized_result.get("citations") or [],
+        answer_mode=sanitized_result.get("answer_mode"),
+    )
+    sanitized_result["answer"] = polished_answer
+    sanitized_result["citations"] = polished_citations
     return {
         "status": outcome.status,
         "external_services": outcome.external_services,

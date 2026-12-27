@@ -24,12 +24,13 @@ import uuid
 
 from pcb_assistant.catalog.common import CatalogError
 import pcb_assistant.interfaces.mcp as phase6_mcp
+import pcb_assistant.interfaces.presentation as presentation
 import pcb_assistant.interfaces.workbench as workbench
 
 MODEL_AGENT = "pcb-agent"
 MODEL_LOCAL = "pcb-local"
 
-_FOOTER_MARKER = "\n\n---\n### 📚 证据溯源摘录"
+_FOOTER_MARKER = "\n\n---\n### 📚 参考资料来源"
 _DATA_URI_RE = re.compile(
     r"^data:([A-Za-z0-9.+/-]+)?;base64,([A-Za-z0-9+/=\s]+)$",
     re.DOTALL,
@@ -313,7 +314,7 @@ def format_rich_markdown_reply(
     *,
     recalled_experience: list[dict] | None = None,
 ) -> tuple[str, list[dict]]:
-    """Format the verified answer + experience callout + citations for mobile/portal chat clients."""
+    """Format the verified answer + experience callout + clean numbered citations for mobile/portal clients."""
     blocks: list[str] = []
 
     recalled = list(recalled_experience or [])
@@ -323,41 +324,46 @@ def format_rich_markdown_reply(
             exp_lines.append(f"> - **{item.get('title') or item.get('ref_id')}**：{item.get('summary') or ''}")
         blocks.append("\n".join(exp_lines))
 
-    answer = str(sanitized_result.get("answer") or "").strip()
-    if answer:
-        blocks.append(answer)
+    polished_body, polished_cits = presentation.polish_answer_for_ui(
+        str(sanitized_result.get("answer") or ""),
+        sanitized_result.get("citations") or [],
+        answer_mode=sanitized_result.get("answer_mode"),
+    )
+    numbered_body, used_cits = presentation.replace_exc_with_numbered_badges(polished_body, polished_cits)
+    if numbered_body:
+        blocks.append(numbered_body)
 
     clarifying = [str(q).strip() for q in (sanitized_result.get("clarifying_questions") or []) if str(q).strip()]
-    if clarifying and "建议补充" not in answer and "待核实" not in answer:
+    if clarifying and "建议补充" not in numbered_body and "待核实" not in numbered_body and "需要你确认" not in numbered_body:
         c_lines = ["### 🔍 建议现场补充核实"]
         for q in clarifying[:4]:
             c_lines.append(f"- {q}")
         blocks.append("\n".join(c_lines))
 
     citations_out: list[dict] = []
-    raw_citations = sanitized_result.get("citations") or []
-    for item in raw_citations:
-        if not isinstance(item, dict):
-            continue
+    for idx, item in enumerate(used_cits, start=1):
         cid = str(item.get("excerpt_id") or item.get("citation_id") or "").strip()
         if not cid:
             continue
+        num = int(item.get("ref_num") or idx)
+        disp_title = str(item.get("display_title") or item.get("title") or "本地资料")
+        disp_text = str(item.get("display_text") or item.get("text") or "")[:600]
         citations_out.append({
+            "ref_num": num,
             "excerpt_id": cid,
             "doc_id": str(item.get("doc_id") or ""),
-            "title": str(item.get("title") or "未命名来源"),
+            "title": disp_title,
             "source_type": str(item.get("source_type") or ""),
-            "text": str(item.get("text") or "")[:600],
+            "text": disp_text,
         })
 
     if citations_out:
-        cit_lines = [_FOOTER_MARKER]
-        for idx, c in enumerate(citations_out[:8], start=1):
+        cit_lines = [_FOOTER_MARKER.strip()]
+        for c in citations_out[:6]:
             snippet = re.sub(r"\s+", " ", c["text"]).strip()
-            if len(snippet) > 180:
-                snippet = snippet[:180] + "…"
-            src_badge = f" ({c['source_type']})" if c["source_type"] else ""
-            cit_lines.append(f"- **`[{c['excerpt_id']}]`** {c['title']}{src_badge}" + (f"\n  > {snippet}" if snippet else ""))
+            if len(snippet) > 120:
+                snippet = snippet[:120] + "…"
+            cit_lines.append(f"- **`[{c['ref_num']}]`** **{c['title']}**" + (f"：{snippet}" if snippet else ""))
         blocks.append("\n".join(cit_lines))
 
     return ("\n\n".join(blocks).strip(), citations_out)

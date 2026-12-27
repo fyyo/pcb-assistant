@@ -181,8 +181,19 @@ class CaseWorkspace:
         return target
 
     def append_turn(self, case_data: dict, question: str, outcome) -> dict:
+        import pcb_assistant.interfaces.presentation as presentation
+
         result = outcome.result
-        answer_text = str(result.get("answer") or "").strip()
+        raw_answer = str(result.get("answer") or "").strip()
+        raw_citations = [
+            item for item in (result.get("citations") or [])
+            if isinstance(item, dict) and (item.get("excerpt_id") or item.get("citation_id"))
+        ]
+        answer_text, polished_cits = presentation.polish_answer_for_ui(
+            raw_answer,
+            raw_citations,
+            answer_mode=result.get("answer_mode"),
+        )
         case_data.setdefault("history", []).append({"role": "user", "content": question})
         case_data["history"].append({"role": "assistant", "content": answer_text[:2800]})
         if case_data.get("title") == case_data.get("case_id") and question:
@@ -190,12 +201,15 @@ class CaseWorkspace:
         citations = [
             {
                 "excerpt_id": item.get("excerpt_id") or item.get("citation_id"),
+                "ref_num": item.get("ref_num", idx),
                 "doc_id": item.get("doc_id", ""),
                 "title": item.get("title", ""),
+                "display_title": item.get("display_title") or item.get("title", ""),
                 "source_type": item.get("source_type", ""),
+                "text": str(item.get("text") or "")[:600],
+                "display_text": str(item.get("display_text") or item.get("text") or "")[:600],
             }
-            for item in (result.get("citations") or [])
-            if isinstance(item, dict) and (item.get("excerpt_id") or item.get("citation_id"))
+            for idx, item in enumerate(polished_cits, start=1)
         ]
         turn = {
             "timestamp": _utc_now(),

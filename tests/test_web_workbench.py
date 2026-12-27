@@ -741,6 +741,63 @@ class WebWorkbenchTests(SyntheticCatalogTestCase):
                 server.shutdown()
                 server.server_close()
 
+    def test_presentation_polisher_cleans_raw_ocr_dumps_duplicates_and_machine_appendices(self):
+        import pcb_assistant.interfaces.openai_gateway as openai_gateway
+        import pcb_assistant.interfaces.presentation as presentation
+
+        raw_answer = """## 资料中的解释
+以下为本地资料原文，适用材料、设备和条件仍需核对。
+- "3D===[实体]1)如上图分别以每组板中靶标为原点,分别量测top/bot各靶标座标" [EXC_a1fd693f2831d56822e1b27f]
+- "测量方法: 3D ====> 1)如上图分别以每组板中靶标为原点,分别量测top/bot 各靶标座标" [EXC_07b3d3615e50e66ad5bb9b47]
+- "分别对左右进行靶标学习→取像,分割,学习,结束→点击自动钻孔,图示变成红色后按机台" [EXC_25535a945d8360b7c77f1c55]
+- "2)分别计算top/bot相对应靶[实体]移量即层偏值" [EXC_24872e16e239f3f5bf219178]
+- "[实体]面靶标)" [EXC_d26da09f54cff084c8b1bd55]
+- "1 组靶标" [EXC_cc2994f466db39c812dcd784]
+- "工程&维护:3号金晶热熔机上下盖板错位,[实体],[实体],此邮件12/11号反馈到现在为止没有彻底修复,多次反馈没人关心,没人关,一台新机" [EXC_579af0e02db16cebce7c6c7a]
+
+## 适用范围与缺口
+摘录中的历史试验数值不作为通用工艺设定；应核对原资料版本与材料加工指南。
+- 候选窗口已截断，当前结果只覆盖有界候选集，不代表全库结论（`bounded_candidate_window_truncated`）
+- 有界窗口内仍有更多来源，可分页查看更多或缩小检索范围（`more_sources_available_in_bounded_window`）
+
+## 可追溯依据
+- [EXC_a1fd693f2831d56822e1b27f] ZIP 附件/压缩成员20/图片 | att_738d07c417c416379bb5469f_unit_12 | KNOWLEDGE_bfe39f85897bbca5ca36e9fa59ed0a3b | line 21396 | 原文："3D===[实体]1)如上图分别以每组板中靶标为原点,分别量测top/bot各靶标座标"
+"""
+        citations = [
+            {"excerpt_id": "EXC_a1fd693f2831d56822e1b27f", "title": "ZIP 附件/压缩成员20/图片", "text": "3D===[实体]1)如上图分别以每组板中靶标为原点,分别量测top/bot各靶标座标"},
+            {"excerpt_id": "EXC_07b3d3615e50e66ad5bb9b47", "title": "PDF 附件/第14页", "text": "测量方法: 3D ====> 1)如上图分别以每组板中靶标为原点,分别量测top/bot 各靶标座标"},
+            {"excerpt_id": "EXC_25535a945d8360b7c77f1c55", "title": "ZIP 附件/压缩成员18/图片", "text": "分别对左右进行靶标学习→取像,分割,学习,结束→点击自动钻孔,图示变成红色后按机台"},
+            {"excerpt_id": "EXC_24872e16e239f3f5bf219178", "title": "ZIP 附件/压缩成员20/图片", "text": "2)分别计算top/bot相对应靶[实体]移量即层偏值"},
+            {"excerpt_id": "EXC_d26da09f54cff084c8b1bd55", "title": "PDF 附件/第14页", "text": "[实体]面靶标)"},
+            {"excerpt_id": "EXC_cc2994f466db39c812dcd784", "title": "PDF 附件/第15页", "text": "1 组靶标"},
+            {"excerpt_id": "EXC_579af0e02db16cebce7c6c7a", "title": "RE: 设备异常", "text": "工程&维护:3号金晶热熔机上下盖板错位,[实体],[实体],多次反馈没人关心,没人关,一台新机"},
+        ]
+        polished_md, polished_cits = presentation.polish_answer_for_ui(raw_answer, citations)
+        # Redundant machine appendix & snake_case internal codes must be completely gone
+        self.assertNotIn("## 可追溯依据", polished_md)
+        self.assertNotIn("bounded_candidate_window_truncated", polished_md)
+        self.assertNotIn("more_sources_available_in_bounded_window", polished_md)
+        # Tiny fragments and complaint chatter must be filtered out
+        self.assertNotIn("面靶标)", polished_md)
+        self.assertNotIn("1 组靶标", polished_md)
+        self.assertNotIn("没人关心", polished_md)
+        # Near-duplicate 3D measurement lines merged into a single bullet citing both EXC IDs
+        self.assertEqual(polished_md.count("如上图分别以每组板中靶标为原点"), 1)
+        self.assertIn("[EXC_07b3d3615e50e66ad5bb9b47] [EXC_a1fd693f2831d56822e1b27f]", polished_md)
+        # Citations numbered sequentially starting at 1 with humanized display_title, pruning discarded noise
+        self.assertEqual(polished_cits[0]["ref_num"], 1)
+        self.assertEqual(len(polished_cits), 4)
+        self.assertTrue(any("图示附件（OCR 提取）" in (c.get("display_title") or "") for c in polished_cits))
+
+        # External /v1 gateway renders compact [1], [2] badges instead of raw [EXC_<24hex>]
+        v1_reply_text, v1_cits = openai_gateway.format_rich_markdown_reply(
+            {"answer": raw_answer, "citations": citations}
+        )
+        self.assertNotIn("EXC_", v1_reply_text)
+        self.assertIn("[1]", v1_reply_text)
+        self.assertIn("### 📚 参考资料来源", v1_reply_text)
+        self.assertEqual(len(v1_cits), 4)
+
 
 if __name__ == "__main__":
     unittest.main()
