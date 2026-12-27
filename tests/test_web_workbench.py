@@ -600,6 +600,39 @@ class WebWorkbenchTests(SyntheticCatalogTestCase):
                         body={},
                     )
                 self.assertEqual(caught_tun.exception.code, 403)
+
+                # RemoDeck-style fixed public URL + /connect/<token> HttpOnly Cookie pairing
+                status, saved_pub = _http_json(
+                    base + "/api/mobile-config",
+                    method="POST",
+                    body={"custom_public_url": "https://pcb-demo.cpolar.top"},
+                )
+                self.assertEqual(status, 200)
+                status, info_pub = _http_json(base + "/api/mobile-info")
+                self.assertEqual(info_pub["custom_public"]["url"], "https://pcb-demo.cpolar.top")
+                self.assertIn("/connect/", info_pub["custom_public"]["pairing_url"])
+                self.assertIn("<svg", info_pub["custom_public"]["qr_svg"])
+
+                # /connect/<token> sets HttpOnly Cookie and redirects 302 to /
+                import http.client
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+                tok_val = info_pub["plain_token"]
+                conn.request("GET", f"/connect/{tok_val}")
+                r_conn = conn.getresponse()
+                self.assertEqual(r_conn.status, 302)
+                self.assertEqual(r_conn.getheader("Location"), "/")
+                set_cookie = r_conn.getheader("Set-Cookie") or ""
+                self.assertIn(f"pcb_wb_session={tok_val}", set_cookie)
+                self.assertIn("HttpOnly", set_cookie)
+                conn.close()
+
+                # Cookie authenticates subsequent proxied API requests cleanly
+                st_ck, h_ck = _http_json(
+                    base + "/api/health",
+                    headers={"Cookie": f"pcb_wb_session={tok_val}", "Cf-Connecting-Ip": "203.0.113.9"},
+                )
+                self.assertEqual(st_ck, 200)
+                self.assertEqual(h_ck["status"], "ok")
             finally:
                 server.shutdown()
                 server.server_close()

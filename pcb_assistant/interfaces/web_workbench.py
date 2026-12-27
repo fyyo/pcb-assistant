@@ -126,9 +126,9 @@ def _load_or_create_lan_token(
 
 
 def _load_mobile_config(config_path: Path | None = None) -> dict:
-    """Load persisted mobile LAN configuration from .private/mobile_config.json."""
+    """Load persisted mobile LAN & fixed public URL configuration from .private/mobile_config.json."""
     target = Path(config_path) if config_path is not None else DEFAULT_MOBILE_CONFIG_PATH
-    defaults = {"lan_enabled": False, "port": DEFAULT_PORT}
+    defaults = {"lan_enabled": False, "port": DEFAULT_PORT, "custom_public_url": ""}
     if not target.is_file():
         return defaults
     try:
@@ -144,7 +144,10 @@ def _load_mobile_config(config_path: Path | None = None) -> dict:
             port = DEFAULT_PORT
     except (TypeError, ValueError):
         port = DEFAULT_PORT
-    return {"lan_enabled": lan_enabled, "port": port}
+    custom_url = str(raw.get("custom_public_url") or "").strip().rstrip("/")
+    if custom_url and not re.match(r"^https?://", custom_url, re.IGNORECASE):
+        custom_url = ""
+    return {"lan_enabled": lan_enabled, "port": port, "custom_public_url": custom_url}
 
 
 def _save_mobile_config(
@@ -153,7 +156,7 @@ def _save_mobile_config(
     config_path: Path | None = None,
     token_path: Path | None = None,
 ) -> dict:
-    """Validate and persist mobile LAN settings + optional token update."""
+    """Validate and persist mobile LAN / fixed public URL settings + optional token update."""
     current = _load_mobile_config(config_path)
     lan_enabled = bool(payload.get("lan_enabled", current["lan_enabled"]))
     raw_port = payload.get("port", current["port"])
@@ -164,12 +167,19 @@ def _save_mobile_config(
     if not (1024 <= port <= 65535):
         raise CatalogError("invalid_mobile_port")
 
+    if "custom_public_url" in payload:
+        custom_url = str(payload.get("custom_public_url") or "").strip().rstrip("/")
+        if custom_url and not re.match(r"^https?://[A-Za-z0-9._:-]+", custom_url, re.IGNORECASE):
+            raise CatalogError("invalid_custom_public_url")
+    else:
+        custom_url = current.get("custom_public_url", "")
+
     rotate = bool(payload.get("rotate_token", False))
     raw_token = payload.get("api_token")
     custom_token = str(raw_token).strip() if isinstance(raw_token, str) and raw_token.strip() else None
 
     active_token: str | None = None
-    if lan_enabled or rotate or custom_token:
+    if lan_enabled or custom_url or rotate or custom_token:
         active_token = _load_or_create_lan_token(
             token_path,
             force_rotate=rotate,
@@ -178,7 +188,7 @@ def _save_mobile_config(
 
     target = Path(config_path) if config_path is not None else DEFAULT_MOBILE_CONFIG_PATH
     target.parent.mkdir(parents=True, exist_ok=True)
-    saved = {"lan_enabled": lan_enabled, "port": port}
+    saved = {"lan_enabled": lan_enabled, "port": port, "custom_public_url": custom_url}
     target.write_text(json.dumps(saved, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     try:
         target.chmod(0o600)
@@ -187,7 +197,8 @@ def _save_mobile_config(
     return {
         "lan_enabled": lan_enabled,
         "port": port,
-        "token": active_token if lan_enabled else None,
+        "custom_public_url": custom_url,
+        "token": active_token if (lan_enabled or custom_url or rotate or custom_token) else None,
         "token_hint": (active_token[:4] + "…" + active_token[-2:])
         if (active_token and len(active_token) >= 8)
         else None,
@@ -784,6 +795,38 @@ def _find_ssh_binary() -> str | None:
     return None
 
 
+def _find_tailscale_binary() -> str | None:
+    found = shutil.which("tailscale")
+    if found:
+        return found
+    if os.name == "nt":
+        for candidate in (
+            Path(r"C:\Program Files\Tailscale\tailscale.exe"),
+            Path(r"C:\Program Files (x86)\Tailscale\tailscale.exe"),
+        ):
+            if candidate.is_file():
+                return str(candidate)
+    return None
+
+
+def _build_pairing_info(base_url: str, *, api_token: str | None, include_secret: bool) -> dict:
+    clean = (base_url or "").strip().rstrip("/")
+    if not clean:
+        return {"url": None, "pairing_url": None, "v1_base_url": None, "qr_svg": None}
+    pairing_url = f"{clean}/connect/{api_token}" if (include_secret and api_token) else f"{clean}/"
+    qr_svg = None
+    try:
+        qr_svg = qrcode_svg.render_qr_svg(pairing_url, border=3, pixel_size=172)
+    except ValueError:
+        qr_svg = None
+    return {
+        "url": clean,
+        "pairing_url": pairing_url,
+        "v1_base_url": f"{clean}/v1",
+        "qr_svg": qr_svg,
+    }
+
+
 class CloudflareTunnelManager:
     """Manages a 1-click HTTPS reverse tunnel (auto-cascade: localhost.run SSH -> cloudflared)."""
 
@@ -854,14 +897,25 @@ class CloudflareTunnelManager:
             self._stop_locked()
             return (None, err)
 
-    def start(self, local_port: int, *, wait_seconds: float = 12.0) -> dict:
+    def start(self, local_port: int, *, provider: str = "auto", wait_seconds: float = 12.0) -> dict:
+        req_prov = (provider or "auto").strip().lower()
+        if req_prov == "tailscale_funnel":
+            return self._start_tailscale_funnel(local_port)
+
         with self._lock:
             if self._proc is not None and self._proc.poll() is None and self._url:
                 return {"url": self._url, "provider": self._provider, "running": True}
 
         candidates: list[tuple[str, list[str]]] = []
         ssh_exe = _find_ssh_binary()
-        if ssh_exe:
+        cf_exe = _find_cloudflared_binary()
+
+        if req_prov in ("auto", "cloudflared") and cf_exe:
+            candidates.append((
+                "cloudflared",
+                [cf_exe, "tunnel", "--url", f"http://127.0.0.1:{int(local_port)}", "--no-autoupdate"],
+            ))
+        if req_prov in ("auto", "localhost.run") and ssh_exe:
             candidates.append((
                 "localhost.run",
                 [
@@ -876,22 +930,39 @@ class CloudflareTunnelManager:
                     "nokey@localhost.run",
                 ],
             ))
-        cf_exe = _find_cloudflared_binary()
-        if cf_exe:
-            candidates.append((
-                "cloudflared",
-                [cf_exe, "tunnel", "--url", f"http://127.0.0.1:{int(local_port)}", "--no-autoupdate"],
-            ))
         if not candidates:
             raise CatalogError("no_tunnel_tool_installed")
 
         errors: list[str] = []
-        for provider, cmd in candidates:
-            url, err = self._spawn_provider(provider, cmd, wait_seconds=wait_seconds)
+        for prov_name, cmd in candidates:
+            url, err = self._spawn_provider(prov_name, cmd, wait_seconds=wait_seconds)
             if url:
-                return {"url": url, "provider": provider, "running": True}
-            errors.append(f"{provider}: {err}")
+                return {"url": url, "provider": prov_name, "running": True}
+            errors.append(f"{prov_name}: {err}")
         raise CatalogError(f"tunnel_start_failed:{' ; '.join(errors)[:180]}")
+
+    def _start_tailscale_funnel(self, local_port: int) -> dict:
+        ts_exe = _find_tailscale_binary()
+        if not ts_exe:
+            raise CatalogError("tailscale_not_installed")
+        kwargs: dict = {"capture_output": True, "text": True, "encoding": "utf-8", "errors": "replace", "timeout": 15}
+        if os.name == "nt" and hasattr(subprocess, "CREATE_NO_WINDOW"):
+            kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+        res = subprocess.run([ts_exe, "funnel", "--bg", str(int(local_port))], **kwargs)
+        out = ((res.stdout or "") + "\n" + (res.stderr or "")).strip()
+        m = re.search(r"https://[a-z0-9.-]+\.ts\.net", out, re.IGNORECASE)
+        if res.returncode == 0 and m:
+            url = m.group(0).rstrip("/")
+            with self._lock:
+                self._stop_locked()
+                self._url = url
+                self._provider = "tailscale_funnel"
+                self._error = None
+            return {"url": url, "provider": "tailscale_funnel", "running": True}
+        auth_m = re.search(r"https://login\.tailscale\.com/\S+", out)
+        if auth_m:
+            raise CatalogError(f"tailscale_funnel_auth_required:{auth_m.group(0)}")
+        raise CatalogError(f"tailscale_funnel_failed:{out[:180] or 'unknown_error'}")
 
     def _stop_locked(self) -> None:
         proc = self._proc
@@ -916,28 +987,22 @@ class CloudflareTunnelManager:
     def status(self, *, api_token: str | None = None, include_secret: bool = False) -> dict:
         installed = bool(_find_ssh_binary() or _find_cloudflared_binary())
         with self._lock:
-            running = self._proc is not None and self._proc.poll() is None
+            is_ts = self._provider == "tailscale_funnel" and bool(self._url)
+            running = is_ts or (self._proc is not None and self._proc.poll() is None)
             url = self._url if running else None
             provider = self._provider if running else None
             err = self._error
-        pairing_url = None
-        qr_svg = None
-        v1_base_url = None
-        if url:
-            v1_base_url = f"{url}/v1"
-            pairing_url = f"{url}/#token={api_token}" if (include_secret and api_token) else f"{url}/"
-            try:
-                qr_svg = qrcode_svg.render_qr_svg(pairing_url, border=3, pixel_size=172)
-            except ValueError:
-                qr_svg = None
+        pair = _build_pairing_info(url or "", api_token=api_token, include_secret=include_secret)
         return {
             "installed": installed,
+            "tailscale_installed": bool(_find_tailscale_binary()),
+            "cloudflared_installed": bool(_find_cloudflared_binary()),
             "running": running,
             "provider": provider,
-            "url": url,
-            "pairing_url": pairing_url,
-            "v1_base_url": v1_base_url,
-            "qr_svg": qr_svg,
+            "url": pair["url"],
+            "pairing_url": pair["pairing_url"],
+            "v1_base_url": pair["v1_base_url"],
+            "qr_svg": pair["qr_svg"],
             "error": err,
         }
 
@@ -1072,15 +1137,27 @@ def create_server(
                     return False
             return True
 
+        def _cookie_token(self) -> str:
+            raw_cookie = self.headers.get("Cookie") or ""
+            for part in raw_cookie.split(";"):
+                kv = part.strip().split("=", 1)
+                if len(kv) == 2 and kv[0].strip() == "pcb_wb_session":
+                    return unquote(kv[1].strip())
+            return ""
+
         def _authorized(self) -> bool:
             if not state.api_token:
                 return True
             bound_host = self.server.server_address[0]
             tunnel_active = state.tunnel.is_running()
-            if (bound_host not in LOOPBACK_HOSTS or tunnel_active) and self._is_direct_local():
+            custom_url_active = bool(_load_mobile_config(state.mobile_config_path).get("custom_public_url"))
+            if (bound_host not in LOOPBACK_HOSTS or tunnel_active or custom_url_active) and self._is_direct_local():
                 return True
             header = self.headers.get("Authorization", "")
             if header == f"Bearer {state.api_token}":
+                return True
+            cookie_tok = self._cookie_token()
+            if cookie_tok and secrets.compare_digest(cookie_tok, state.api_token):
                 return True
             parsed = urlsplit(self.path)
             if parsed.path.endswith(("/report", "/report.html")):
@@ -1197,6 +1274,33 @@ def create_server(
             parsed_url = urlsplit(self.path)
             path = unquote(parsed_url.path)
             query_params = parse_qs(parsed_url.query)
+            if path.startswith("/connect/"):
+                cand_tok = path[len("/connect/"):].strip().strip("/")
+                expected = state.api_token
+                if expected and not secrets.compare_digest(cand_tok, expected):
+                    err_html = (
+                        "<!DOCTYPE html><html lang='zh-CN'><meta charset='utf-8'/>"
+                        "<meta name='viewport' content='width=device-width,initial-scale=1'/>"
+                        "<body style='font-family:sans-serif;padding:36px 20px;text-align:center;color:#0f172a;'>"
+                        "<h3>配对链接已失效或已重置</h3>"
+                        "<p style='color:#64748b;font-size:14px;'>请返回电脑端「手机端连接中心」重新扫描最新二维码。</p>"
+                        "</body></html>"
+                    ).encode("utf-8")
+                    self._send_bytes(HTTPStatus.UNAUTHORIZED, "text/html; charset=utf-8", err_html)
+                    return
+                is_https = (self.headers.get("X-Forwarded-Proto") or "").lower() == "https"
+                cookie_val = f"pcb_wb_session={cand_tok or expected or ''}; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000"
+                if is_https:
+                    cookie_val += "; Secure"
+                self.close_connection = True
+                self.send_response(HTTPStatus.FOUND)
+                self.send_header("Set-Cookie", cookie_val)
+                self.send_header("Location", "/")
+                self.send_header("Content-Length", "0")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                return
             if path in ("/", "/index.html"):
                 self._send_bytes(
                     HTTPStatus.OK,
@@ -1349,8 +1453,16 @@ def create_server(
                     lan_urls = [e["url"] for e in lan_entries]
                     pairing_urls = [e["pairing_url"] for e in lan_entries]
                     saved_cfg = _load_mobile_config(state.mobile_config_path)
+                    custom_url = saved_cfg.get("custom_public_url") or ""
+                    if custom_url and not state.api_token:
+                        state.api_token = _load_or_create_lan_token(state.token_path)
                     is_loopback_client = self._is_direct_local()
                     tunnel_st = state.tunnel.status(
+                        api_token=state.api_token,
+                        include_secret=is_loopback_client,
+                    )
+                    custom_pair = _build_pairing_info(
+                        custom_url,
                         api_token=state.api_token,
                         include_secret=is_loopback_client,
                     )
@@ -1361,7 +1473,7 @@ def create_server(
                         else f"sudo ufw allow {bound_port}/tcp"
                     )
                     preferred_ip = lan_entries[0]["ip"] if lan_entries else "127.0.0.1"
-                    show_token = is_loopback_client and (lan_enabled or tunnel_st["running"])
+                    show_token = is_loopback_client and (lan_enabled or tunnel_st["running"] or bool(custom_url))
                     self._send_json(HTTPStatus.OK, {
                         "lan_enabled": lan_enabled,
                         "bound_host": bound_host,
@@ -1376,7 +1488,9 @@ def create_server(
                         "pairing_urls": pairing_urls,
                         "lan_entries": lan_entries,
                         "tunnel": tunnel_st,
-                        "openai_base_url": tunnel_st["v1_base_url"]
+                        "custom_public": custom_pair,
+                        "openai_base_url": custom_pair["v1_base_url"]
+                        or tunnel_st["v1_base_url"]
                         or (f"http://{preferred_ip}:{bound_port}/v1" if lan_enabled else f"http://127.0.0.1:{bound_port}/v1"),
                         "openai_models": [openai_gateway.MODEL_AGENT, openai_gateway.MODEL_LOCAL],
                         "tailscale_ips": [e["ip"] for e in lan_entries if e["kind"] == "tailscale"],
@@ -1581,7 +1695,8 @@ def create_server(
                         state.api_token = _load_or_create_lan_token(state.token_path)
                     state.keep_alive = True
                     bound_port = self.server.server_address[1]
-                    state.tunnel.start(bound_port)
+                    req_provider = str(body.get("provider") or "auto")
+                    state.tunnel.start(bound_port, provider=req_provider)
                     self._send_json(HTTPStatus.OK, {
                         "status": "started",
                         "plain_token": state.api_token,
@@ -1614,7 +1729,7 @@ def create_server(
                     new_token = saved.get("token")
                     needs_rebind = (new_lan != cur_lan) or (new_port != bound_port)
 
-                    if not needs_rebind and new_lan and new_token:
+                    if not needs_rebind and new_token:
                         state.api_token = new_token
 
                     restarting = False

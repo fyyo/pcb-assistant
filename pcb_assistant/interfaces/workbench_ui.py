@@ -956,16 +956,16 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
 
 <!-- Mobile Pairing & Config Modal -->
 <div class="modal-mask" id="mobileModal">
-  <div class="modal" style="width:620px;">
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;">
+  <div class="modal" style="width:650px;">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;flex-wrap:wrap;">
       <h3 style="margin:0;">手机端连接中心</h3>
       <div class="seg" role="group">
-        <button type="button" id="mobTabTunnel" class="active">公网加密直连（推荐）</button>
-        <button type="button" id="mobTabLan">局域网 / 高级配置</button>
+        <button type="button" id="mobTabTunnel" class="active">固定链接 / 穿透（推荐）</button>
+        <button type="button" id="mobTabLan">局域网 / 端口</button>
       </div>
     </div>
 
-    <!-- Tab 1: 1-Click HTTPS Public Tunnel (Works on 4G/5G/Cloud Desktop/Anywhere) -->
+    <!-- Tab 1: RemoDeck-style Fixed URL (cpolar/CF Named/FRP) + Tailscale Funnel + Quick Tunnel -->
     <div id="mobPaneTunnel">
       <div id="mobTunnelBody"></div>
     </div>
@@ -2847,122 +2847,184 @@ document.getElementById('mobTabLan').onclick = () => switchMobTab('lan');
 function renderMobTunnelPane(info) {
   const box = document.getElementById('mobTunnelBody');
   const t = info.tunnel || {};
+  const cp = info.custom_public || {};
   const canEdit = !!info.is_loopback_client;
   const tok = info.plain_token || '';
+  const maskedTok = mobShowPlainToken ? tok : (info.token_hint || '••••••••');
 
-  if (!t.running || !t.url) {
-    const notInstalledNote = !t.installed
-      ? `<div class="note-item" style="background:var(--warn-bg);border-color:#fde68a;color:var(--warn);margin-bottom:10px;">
-           未检测到 <code>cloudflared</code> 工具。Windows 管理员终端执行 <code>winget install Cloudflare.cloudflared</code> 安装后即可一键开启。
-         </div>`
-      : '';
-    const errNote = t.error
-      ? `<div class="note-item" style="background:var(--danger-bg);border-color:#fecaca;color:var(--danger);margin-bottom:10px;">
-           上次启动异常：${esc(t.error)}
-         </div>`
-      : '';
-    box.innerHTML = `
-      ${notInstalledNote}${errNote}
-      <div class="sop-section" style="margin-bottom:10px;">
-        <h4><span>随时随地 4G / 5G / 跨网段 / 云电脑直连</span><span class="badge ok">HTTPS 加密 + 口令鉴权</span></h4>
-        <div class="hint" style="margin:0 0 12px 0;line-height:1.65;">
-          无需配置路由器、无需防火墙放行、云电脑/不同 Wi-Fi 均可直连；开启后自动生成<strong>专属 HTTPS 加密网址与免密二维码</strong>（支持 iOS/Android 浏览器直接拍照 OCR，以及 Kelivo / Chatbox 手机 App 接入）。
+  const activeObj = (t.running && t.url) ? {
+    kind: 'tunnel',
+    label: t.provider === 'tailscale_funnel' ? 'Tailscale Funnel 永久固定域名在线' : `临时公网通道在线 (${t.provider || 'HTTPS'})`,
+    url: t.url,
+    pairing_url: t.pairing_url,
+    v1_base_url: t.v1_base_url,
+    qr_svg: t.qr_svg,
+  } : (cp.url ? {
+    kind: 'custom',
+    label: '固定公网域名已绑定（扫码自动写入 HttpOnly Cookie）',
+    url: cp.url,
+    pairing_url: cp.pairing_url,
+    v1_base_url: cp.v1_base_url,
+    qr_svg: cp.qr_svg,
+  } : null);
+
+  let activeCardHtml = '';
+  if (activeObj) {
+    const fullSummary = `API 地址 (Base URL): ${activeObj.v1_base_url}\nAPI Key: ${tok}\n模型 ID: pcb-agent\n手机扫码免密入口: ${activeObj.pairing_url}`;
+    activeCardHtml = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;border-radius:9px;background:var(--ok-bg);border:1px solid #bbf7d0;margin-bottom:10px;">
+        <div style="font-size:12.5px;color:var(--ok);font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+          ${esc(activeObj.label)} · ${esc(activeObj.url)}
         </div>
-        <button type="button" class="btn primary" id="startTunnelBtn" ${(!t.installed || !canEdit) ? 'disabled' : ''}>
-          一键开启公网 HTTPS 手机通道
-        </button>
-        ${!canEdit ? '<div class="hint" style="margin-top:6px;">为保障安全，通道开关仅限在电脑本机界面操作。</div>' : ''}
+        <div style="display:flex;gap:5px;flex-shrink:0;">
+          ${canEdit ? '<button type="button" class="btn sm" id="revokeMobTokBtn" title="重新生成配对码，已登录旧手机将立即失效">重置配对码</button>' : ''}
+          ${(canEdit && activeObj.kind === 'tunnel') ? '<button type="button" class="btn sm danger" id="stopTunnelBtn">停止通道</button>' : ''}
+        </div>
+      </div>
+      <div class="qr-card" style="margin-top:0;margin-bottom:10px;">
+        ${activeObj.qr_svg ? `<div class="qr-box">${activeObj.qr_svg}</div>` : ''}
+        <div style="flex:1;min-width:210px;">
+          <div style="font-weight:700;font-size:13.5px;margin-bottom:4px;">手机浏览器扫码免密直连（HttpOnly Cookie）</div>
+          <div class="hint" style="margin:0 0 9px 0;line-height:1.55;">
+            1. 手机自带相机/浏览器扫码 <code>/connect/…</code> 即自动写入免密会话<br/>
+            2. 点「添加到主屏幕」即变车间 App；刷新、下报告不掉登录
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button type="button" class="btn sm primary" id="copyTunPairBtn">复制免密扫码链接</button>
+            <button type="button" class="btn sm" id="copyTunAllBtn">复制 Kelivo 全部参数</button>
+          </div>
+        </div>
+      </div>
+      <div class="sop-section" style="margin-bottom:10px;">
+        <h4><span>Kelivo / RikkaHub / Chatbox 手机 App 接入参数</span><span class="badge ok">OpenAI /v1</span></h4>
+        <div style="display:flex;flex-direction:column;gap:5px;font-size:12px;">
+          <div class="trace-box" style="margin:0;display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><strong>Base URL：</strong>${esc(activeObj.v1_base_url)}</span>
+            <button type="button" class="btn sm" id="copyTunV1Btn">复制</button>
+          </div>
+          <div class="trace-box" style="margin:0;display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><strong>API Key：</strong>${esc(maskedTok)}</span>
+            <div style="display:flex;gap:4px;flex-shrink:0;">
+              <button type="button" class="btn sm" id="toggleTunTokBtn">${mobShowPlainToken ? '隐藏' : '显示'}</button>
+              <button type="button" class="btn sm" id="copyTunKeyBtn">复制</button>
+            </div>
+          </div>
+          <div class="trace-box" style="margin:0;display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <span><strong>模型 ID：</strong><code>pcb-agent</code>（脱敏推理） / <code>pcb-local</code>（纯离线）</span>
+            <button type="button" class="btn sm" id="copyTunModelBtn">复制</button>
+          </div>
+        </div>
       </div>`;
-    const startBtn = document.getElementById('startTunnelBtn');
-    if (startBtn) {
-      startBtn.onclick = async () => {
-        startBtn.disabled = true;
-        startBtn.innerHTML = '<span class="spinner" style="border-top-color:#fff;border-color:rgba(255,255,255,.35);"></span>正在建立 HTTPS 加密通道（约 3~5 秒）…';
-        try {
-          await api('/api/mobile-tunnel/start', { method: 'POST', body: '{}' });
-          showToast('公网 HTTPS 手机通道已开启，扫码即可免密登录', 'ok');
-          await loadMobileModal();
-        } catch (err) {
-          showToast('开启失败：' + err.message, 'error');
-          await loadMobileModal();
-        }
-      };
-    }
-    return;
+    box.dataset.fullSummary = fullSummary;
   }
 
-  const maskedTok = mobShowPlainToken ? tok : (info.token_hint || '••••••••');
-  const fullSummary = `API 地址 (Base URL): ${t.v1_base_url}\nAPI Key: ${tok}\n模型 ID: pcb-agent\n网页免密入口: ${t.pairing_url}`;
-  box.innerHTML = `
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;border-radius:9px;background:var(--ok-bg);border:1px solid #bbf7d0;margin-bottom:10px;">
-      <div style="font-size:12.5px;color:var(--ok);font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
-        公网 HTTPS 通道在线 · ${esc(t.url)}
-      </div>
-      ${canEdit ? '<button type="button" class="btn sm danger" id="stopTunnelBtn">停止通道</button>' : ''}
-    </div>
+  const errNote = (t.error && !t.running)
+    ? `<div class="note-item" style="background:var(--danger-bg);border-color:#fecaca;color:var(--danger);margin-bottom:10px;word-break:break-all;">
+         隧道提示：${esc(t.error)}
+       </div>`
+    : '';
 
-    <div class="qr-card" style="margin-top:0;margin-bottom:10px;">
-      ${t.qr_svg ? `<div class="qr-box">${t.qr_svg}</div>` : ''}
-      <div style="flex:1;min-width:210px;">
-        <div style="font-weight:700;font-size:13.5px;margin-bottom:4px;">方式一：手机扫码直接用（免装 App）</div>
-        <div class="hint" style="margin:0 0 10px 0;line-height:1.6;">
-          1. 微信 / 系统相机扫码即自动登录（HTTPS 原生支持拍照识别）<br/>
-          2. 点浏览器菜单「添加到主屏幕」即变车间桌面 App
-        </div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap;">
-          <button type="button" class="btn sm primary" id="copyTunPairBtn">复制免密扫码链接</button>
-          <button type="button" class="btn sm" id="copyTunUrlBtn">仅复制网址</button>
-        </div>
+  box.innerHTML = `
+    ${activeCardHtml}
+    ${errNote}
+    <div class="sop-section" style="margin-bottom:10px;">
+      <h4><span>方式 A：绑定固定公网地址（国内推荐 · cpolar / Cloudflare / FRP / 厂内反代）</span></h4>
+      <div class="hint" style="margin:0 0 8px 0;">
+        适合中国大陆 4G/5G 秒开：将 <code>cpolar</code>（国内节点）、<code>Cloudflare Named Tunnel</code> 或反代指向 <code>127.0.0.1:${esc(info.port)}</code> 后，把 HTTPS 域名填在下方即可自动生成受控扫码二维码：
+      </div>
+      <div style="display:flex;gap:6px;">
+        <input type="text" id="customPublicUrlInput" value="${esc(cp.url || '')}" placeholder="例如 https://xxxx.r12.cpolar.top 或 https://pcb.yourdomain.com" style="flex:1;padding:7px 10px;border:1px solid var(--border);border-radius:8px;font-size:12.5px;" ${!canEdit ? 'disabled' : ''} />
+        <button type="button" class="btn sm primary" id="saveCustomUrlBtn" ${!canEdit ? 'disabled' : ''}>保存并出码</button>
       </div>
     </div>
 
     <div class="sop-section" style="margin-bottom:0;">
-      <h4>
-        <span>方式二：Kelivo / RikkaHub / Chatbox 手机 App 接入</span>
-        <button type="button" class="btn sm" id="copyTunAllBtn">一键复制全部参数</button>
-      </h4>
-      <div style="display:flex;flex-direction:column;gap:6px;font-size:12px;">
-        <div class="trace-box" style="margin:0;display:flex;justify-content:space-between;align-items:center;gap:8px;">
-          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><strong>Base URL：</strong>${esc(t.v1_base_url)}</span>
-          <button type="button" class="btn sm" id="copyTunV1Btn">复制</button>
-        </div>
-        <div class="trace-box" style="margin:0;display:flex;justify-content:space-between;align-items:center;gap:8px;">
-          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><strong>API Key：</strong>${esc(maskedTok)}</span>
-          <div style="display:flex;gap:4px;flex-shrink:0;">
-            <button type="button" class="btn sm" id="toggleTunTokBtn">${mobShowPlainToken ? '隐藏' : '显示'}</button>
-            <button type="button" class="btn sm" id="copyTunKeyBtn">复制</button>
-          </div>
-        </div>
-        <div class="trace-box" style="margin:0;display:flex;justify-content:space-between;align-items:center;gap:8px;">
-          <span><strong>模型 ID：</strong><code>pcb-agent</code>（脱敏推理） / <code>pcb-local</code>（纯离线）</span>
-          <button type="button" class="btn sm" id="copyTunModelBtn">复制</button>
-        </div>
+      <h4><span>方式 B：一键托管隧道（免自备域名）</span></h4>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;">
+        <button type="button" class="btn sm primary" id="startTsFunnelBtn" ${(!t.tailscale_installed || !canEdit) ? 'disabled' : ''} title="需先安装并登录 Tailscale（免费永久 *.ts.net 固定域名）">
+          ${t.tailscale_installed ? '开启 Tailscale Funnel（永久固定域名）' : 'Tailscale Funnel（未安装）'}
+        </button>
+        <button type="button" class="btn sm" id="startTunnelBtn" ${(!t.installed || !canEdit) ? 'disabled' : ''} title="自动尝试 Cloudflare Quick Tunnel / localhost.run（海外免费临时节点）">
+          开启免费临时隧道（海外节点）
+        </button>
+      </div>
+      <div class="hint" style="margin-top:6px;">
+        提示：免费海外临时节点在国内部分 4G/5G 网络下可能受限，国内高频使用建议优先用方式 A（如国内 <code>cpolar</code>）或安装 <code>Tailscale</code>。
       </div>
     </div>`;
+
+  const saveCustomBtn = document.getElementById('saveCustomUrlBtn');
+  if (saveCustomBtn) {
+    saveCustomBtn.onclick = async () => {
+      const val = (document.getElementById('customPublicUrlInput').value || '').trim();
+      saveCustomBtn.disabled = true;
+      try {
+        await api('/api/mobile-config', {
+          method: 'POST',
+          body: JSON.stringify({ custom_public_url: val }),
+        });
+        showToast(val ? '固定公网域名已绑定，扫码二维码已生成' : '已清除固定公网域名', 'ok');
+        await loadMobileModal();
+      } catch (err) {
+        showToast('保存失败：' + err.message, 'error');
+        saveCustomBtn.disabled = false;
+      }
+    };
+  }
+  const revokeBtn = document.getElementById('revokeMobTokBtn');
+  if (revokeBtn) {
+    revokeBtn.onclick = async () => {
+      revokeBtn.disabled = true;
+      try {
+        await api('/api/mobile-config', { method: 'POST', body: JSON.stringify({ rotate_token: true }) });
+        showToast('配对码已重置，旧手机会话已立即失效', 'ok');
+        await loadMobileModal();
+      } catch (err) {
+        showToast('重置失败：' + err.message, 'error');
+        revokeBtn.disabled = false;
+      }
+    };
+  }
+  const startWithProv = async (btn, provider, label) => {
+    btn.disabled = true;
+    btn.innerHTML = `<span class="spinner"></span>正在启动 ${label}…`;
+    try {
+      await api('/api/mobile-tunnel/start', { method: 'POST', body: JSON.stringify({ provider }) });
+      showToast(`${label} 已开启，扫码即可免密登录`, 'ok');
+      await loadMobileModal();
+    } catch (err) {
+      showToast('启动失败：' + err.message, 'error');
+      await loadMobileModal();
+    }
+  };
+  const startTsBtn = document.getElementById('startTsFunnelBtn');
+  if (startTsBtn) startTsBtn.onclick = () => startWithProv(startTsBtn, 'tailscale_funnel', 'Tailscale Funnel');
+  const startBtn = document.getElementById('startTunnelBtn');
+  if (startBtn) startBtn.onclick = () => startWithProv(startBtn, 'auto', '临时公网隧道');
 
   const stopBtn = document.getElementById('stopTunnelBtn');
   if (stopBtn) {
     stopBtn.onclick = async () => {
       stopBtn.disabled = true;
       await api('/api/mobile-tunnel/stop', { method: 'POST', body: '{}' });
-      showToast('已关闭公网 HTTPS 通道', 'ok');
+      showToast('已关闭公网通道', 'ok');
       await loadMobileModal();
     };
   }
-  const bPair = document.getElementById('copyTunPairBtn');
-  if (bPair) bPair.onclick = () => copyText(t.pairing_url || t.url, '已复制 HTTPS 免密链接');
-  const bUrl = document.getElementById('copyTunUrlBtn');
-  if (bUrl) bUrl.onclick = () => copyText(t.url, '已复制 HTTPS 网址');
-  const bV1 = document.getElementById('copyTunV1Btn');
-  if (bV1) bV1.onclick = () => copyText(t.v1_base_url, '已复制 Base URL');
-  const bKey = document.getElementById('copyTunKeyBtn');
-  if (bKey) bKey.onclick = () => copyText(tok, '已复制 API Key 访问口令');
-  const bMod = document.getElementById('copyTunModelBtn');
-  if (bMod) bMod.onclick = () => copyText('pcb-agent', '已复制模型 ID: pcb-agent');
-  const bAll = document.getElementById('copyTunAllBtn');
-  if (bAll) bAll.onclick = () => copyText(fullSummary, '已复制全部接入参数');
-  const bTog = document.getElementById('toggleTunTokBtn');
-  if (bTog) bTog.onclick = () => { mobShowPlainToken = !mobShowPlainToken; renderMobTunnelPane(info); };
+  if (activeObj) {
+    const bPair = document.getElementById('copyTunPairBtn');
+    if (bPair) bPair.onclick = () => copyText(activeObj.pairing_url || activeObj.url, '已复制免密扫码链接');
+    const bV1 = document.getElementById('copyTunV1Btn');
+    if (bV1) bV1.onclick = () => copyText(activeObj.v1_base_url, '已复制 Base URL');
+    const bKey = document.getElementById('copyTunKeyBtn');
+    if (bKey) bKey.onclick = () => copyText(tok, '已复制 API Key 访问口令');
+    const bMod = document.getElementById('copyTunModelBtn');
+    if (bMod) bMod.onclick = () => copyText('pcb-agent', '已复制模型 ID: pcb-agent');
+    const bAll = document.getElementById('copyTunAllBtn');
+    if (bAll) bAll.onclick = () => copyText(box.dataset.fullSummary || '', '已复制全部接入参数');
+    const bTog = document.getElementById('toggleTunTokBtn');
+    if (bTog) bTog.onclick = () => { mobShowPlainToken = !mobShowPlainToken; renderMobTunnelPane(info); };
+  }
 }
 
 async function loadMobileModal() {
