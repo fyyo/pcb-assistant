@@ -7,7 +7,7 @@
 *桌面极简工作台 · 手机 `/connect` 扫码即用 · 本机拍照离线 OCR · MCP & OpenAI `/v1` 一核多端*
 
 [![CI](https://github.com/fyyo/pcb-assistant/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/fyyo/pcb-assistant/actions/workflows/ci.yml)
-![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue)
+![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 ![Engine](https://img.shields.io/badge/hybrid%20RAG-LanceDB%20%2B%20ONNX%20BGE%20%2B%20SQLite-0ea5e9)
 ![Protocols](https://img.shields.io/badge/API-MCP%20%2B%20OpenAI%20%2Fv1%20%2B%20SSE-8b5cf6)
 ![License](https://img.shields.io/badge/license-Apache--2.0-22c55e)
@@ -107,7 +107,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/launcher/build_exe.p
 
 ### 方式二：Python 包安装与命令行
 
-支持 Python 3.11 / 3.12 / 3.13（Windows / Linux / macOS）：
+支持 Python 3.11+（Windows / Linux / macOS）：
 
 ```powershell
 python -m venv .venv
