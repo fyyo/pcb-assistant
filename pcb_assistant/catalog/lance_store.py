@@ -1010,3 +1010,85 @@ def lance_document(catalog_directory: Path, doc_id: str) -> dict | None:
         }
     except Exception:
         return None
+
+
+def lance_list_delta_docs(catalog_directory: Path = DEFAULT_CATALOG, *, limit: int = 100) -> list[dict]:
+    """List all hot-imported incremental documents in LanceDB ``delta_docs``."""
+    target = lance_path(catalog_directory)
+    if not target.is_dir():
+        return []
+    try:
+        db = _open_db(catalog_directory)
+        if DELTA_DOCS_TABLE not in _table_names(db):
+            return []
+        tbl = db.open_table(DELTA_DOCS_TABLE)
+        rows = tbl.to_arrow().to_pylist()
+        items = []
+        for r in rows:
+            tags = []
+            try:
+                tags = [t.get("label") for t in json.loads(r.get("tags_json") or "[]") if t.get("label")]
+            except Exception:
+                pass
+            items.append({
+                "doc_id": r["doc_id"],
+                "type": r.get("type") or "KNOWLEDGE",
+                "title": r.get("title") or r["doc_id"],
+                "format": r.get("format") or "txt",
+                "chars": len(r.get("original_text") or ""),
+                "indexed_at": r.get("indexed_at") or "",
+                "tags": tags,
+            })
+        items.sort(key=lambda x: x.get("indexed_at") or "", reverse=True)
+        return items[:limit]
+    except Exception:
+        return []
+
+
+def lance_delete_delta_doc(catalog_directory: Path, doc_id: str) -> dict:
+    """Delete one incremental document and its child chunks from LanceDB."""
+    resolved_dir = Path(catalog_directory).expanduser().resolve()
+    target = lance_path(resolved_dir)
+    if not target.is_dir():
+        raise CatalogError("lancedb_not_found")
+    db = _open_db(resolved_dir)
+    tables = _table_names(db)
+    if DELTA_DOCS_TABLE not in tables:
+        raise CatalogError("document_not_found")
+
+    dd_tbl = db.open_table(DELTA_DOCS_TABLE)
+    existing = dd_tbl.search().where(f"doc_id = {_sql_quote(doc_id)}").limit(1).to_arrow().to_pylist()
+    if not existing:
+        raise CatalogError("document_not_found")
+    dd_tbl.delete(f"doc_id = {_sql_quote(doc_id)}")
+
+    total_chunks = 0
+    if CHUNKS_TABLE in tables:
+        c_tbl = db.open_table(CHUNKS_TABLE)
+        c_tbl.delete(f"doc_id = {_sql_quote(doc_id)}")
+        total_chunks = int(c_tbl.count_rows())
+        try:
+            from lancedb.index import FTS
+            if total_chunks > 0:
+                c_tbl.create_index("fts_text", config=FTS(), replace=True)
+        except Exception:
+            pass
+
+    meta = _read_meta(resolved_dir) or {}
+    delta_count = int(dd_tbl.count_rows())
+    meta.update({
+        "chunk_count": total_chunks,
+        "delta_doc_count": delta_count,
+        "updated_at": _utc_now(),
+    })
+    if "schema_version" not in meta:
+        meta["schema_version"] = LANCE_SCHEMA_VERSION
+    _write_meta(db, meta)
+    _invalidate_meta_cache(resolved_dir)
+    return {
+        "status": "deleted",
+        "doc_id": doc_id,
+        "delta_documents": delta_count,
+        "chunks": total_chunks,
+    }
+

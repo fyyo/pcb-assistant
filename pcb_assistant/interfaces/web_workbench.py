@@ -1431,16 +1431,25 @@ def create_server(
                 if path == "/api/storage-status":
                     import pcb_assistant.catalog.delta as catalog_delta
                     import pcb_assistant.catalog.lance_store as lance_store
+                    import pcb_assistant.catalog.reranker as catalog_reranker
                     import pcb_assistant.catalog.vectors as catalog_vectors
                     base_db = state.catalog_directory / "catalog.sqlite3"
+                    lance_st = lance_store.lance_status(state.catalog_directory)
+                    lance_st["reranker_ready"] = catalog_reranker.reranker_model_available()
                     self._send_json(HTTPStatus.OK, {
                         "base_catalog": {
                             "catalog_version": phase6_mcp.catalog_version(state.catalog_directory),
                             "bytes": base_db.stat().st_size if base_db.is_file() else 0,
                         },
-                        "lancedb": lance_store.lance_status(state.catalog_directory),
+                        "lancedb": lance_st,
                         "sidecar_vectors": catalog_vectors.sidecar_status(state.catalog_directory),
                         "delta_overlay": catalog_delta.delta_status(state.catalog_directory),
+                    })
+                    return
+                if path == "/api/lance/docs":
+                    import pcb_assistant.catalog.lance_store as lance_store
+                    self._send_json(HTTPStatus.OK, {
+                        "docs": lance_store.lance_list_delta_docs(state.catalog_directory),
                     })
                     return
                 if path == "/api/mobile-info":
@@ -1609,7 +1618,7 @@ def create_server(
             try:
                 is_upload = bool(
                     (_CASE_PATH_RE.fullmatch(path) and path.endswith("/files"))
-                    or path in ("/api/delta/import", "/api/lance/import", "/v1/chat/completions")
+                    or path in ("/api/delta/import", "/api/lance/import", "/api/vision/analyze", "/v1/chat/completions")
                 )
                 body = self._read_json(
                     max_bytes=MAX_UPLOAD_BODY_BYTES if is_upload else MAX_REQUEST_BODY_BYTES
@@ -1761,6 +1770,62 @@ def create_server(
                         "new_url": f"http://127.0.0.1:{new_port}/",
                         "pairing_urls": pairing_urls,
                     })
+                    return
+                if path == "/api/vision/analyze":
+                    from urllib.request import Request as UrlReq
+                    raw_b64 = str(body.get("image_base64") or "").strip()
+                    mime = str(body.get("mime_type") or "image/jpeg").strip()
+                    prompt_hint = str(body.get("prompt") or "").strip()
+                    if not raw_b64 or not mime.startswith("image/"):
+                        raise CatalogError("invalid_vision_image")
+                    prof_env = runtime_config.load_effective_env(state.profile_path)
+                    base_url = (prof_env.get("PCB_LLM_BASE_URL") or "").strip().rstrip("/")
+                    model_id = (prof_env.get("PCB_LLM_MODEL") or "").strip()
+                    api_key = (prof_env.get("PCB_PROFILE_API_KEY") or prof_env.get(prof_env.get("PCB_LLM_API_KEY_ENV") or "") or "").strip()
+                    if not base_url or not model_id:
+                        raise CatalogError("vision_requires_configured_model")
+                    endpoint = base_url if base_url.endswith("/chat/completions") else (base_url + "/chat/completions")
+                    sys_prompt = (
+                        "你是 PCB 压合工艺与失效分析视觉助手。请客观描述上传图片中可见的板面缺陷或金相切片形态"
+                        "（如白斑、起泡、分层、织纹显露、空洞、孔壁分离 ICD、粉红圈、层偏、或压机曲线读数），"
+                        "用简明中文要点输出：1) 可见现象特征；2) 疑似关联压合机理；3) 建议现场进一步核实项。"
+                        "严禁编造看不清的数值，明确标注仅作视觉初筛参考。"
+                    )
+                    user_text = prompt_hint or "请识别这张 PCB 现场/切片图片中的关键外观特征或参数读数，以便结合知识库继续排查："
+                    req_payload = {
+                        "model": model_id,
+                        "temperature": 0.2,
+                        "max_tokens": 600,
+                        "messages": [
+                            {"role": "system", "content": sys_prompt},
+                            {
+                                "role": "user",
+                                "content": [
+                                    {"type": "text", "text": user_text},
+                                    {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{raw_b64}"}},
+                                ],
+                            },
+                        ],
+                    }
+                    hdrs = {"Content-Type": "application/json", "Accept": "application/json"}
+                    if api_key:
+                        hdrs["Authorization"] = f"Bearer {api_key}"
+                    vreq = UrlReq(endpoint, data=json.dumps(req_payload, ensure_ascii=False).encode("utf-8"), headers=hdrs, method="POST")
+                    try:
+                        with urlopen(vreq, timeout=45) as vresp:
+                            vdata = json.loads(vresp.read().decode("utf-8"))
+                        vtext = str(((vdata.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+                    except Exception as exc:
+                        raise CatalogError(f"vision_model_error:{str(exc)[:140]}") from exc
+                    if not vtext:
+                        raise CatalogError("vision_empty_response")
+                    self._send_json(HTTPStatus.OK, {"status": "ok", "model": model_id, "analysis": vtext})
+                    return
+                if path.startswith("/api/lance/docs/") and path.endswith("/delete"):
+                    import pcb_assistant.catalog.lance_store as lance_store
+                    doc_id = path[len("/api/lance/docs/") : -len("/delete")].strip("/")
+                    receipt = lance_store.lance_delete_delta_doc(state.catalog_directory, doc_id)
+                    self._send_json(HTTPStatus.OK, receipt)
                     return
                 if path in ("/api/delta/import", "/api/lance/import"):
                     import pcb_assistant.catalog.lance_store as lance_store
@@ -2174,10 +2239,13 @@ def main(argv=None) -> int:
         try:
             import pcb_assistant.catalog.embeddings as catalog_embeddings
             import pcb_assistant.catalog.lance_store as lance_store
+            import pcb_assistant.catalog.reranker as catalog_reranker
             if lance_store.lance_path(catalog_dir).is_dir():
                 lance_store.lance_status(catalog_dir)
             if catalog_embeddings.onnx_model_available():
                 catalog_embeddings.get_onnx_encoder()
+            if catalog_reranker.reranker_model_available():
+                catalog_reranker.get_onnx_reranker()
         except Exception:
             pass
         try:

@@ -12,6 +12,7 @@ from urllib.request import Request, urlopen
 import pcb_assistant.catalog.cli as catalog_cli
 import pcb_assistant.catalog.embeddings as catalog_embeddings
 import pcb_assistant.catalog.lance_store as lance_store
+import pcb_assistant.catalog.reranker as catalog_reranker
 import pcb_assistant.interfaces.web_workbench as web_workbench
 from tests.phase6_test_fixtures import SyntheticCatalogTestCase
 
@@ -146,9 +147,33 @@ class LanceStoreUnitTests(SyntheticCatalogTestCase):
                 )
                 self.assertEqual(status, 200)
                 self.assertEqual(imp_resp["engine"], "lancedb")
+
+                # List & delete hot-imported delta docs via REST API
+                status, listed = _http_json(base + "/api/lance/docs")
+                self.assertEqual(status, 200)
+                self.assertTrue(any(d["doc_id"] == imp_resp["doc_id"] for d in listed["docs"]))
+
+                status, del_resp = _http_json(
+                    base + f"/api/lance/docs/{imp_resp['doc_id']}/delete",
+                    method="POST",
+                    body={},
+                )
+                self.assertEqual(status, 200)
+                self.assertEqual(del_resp["status"], "deleted")
+                status, listed2 = _http_json(base + "/api/lance/docs")
+                self.assertFalse(any(d["doc_id"] == imp_resp["doc_id"] for d in listed2["docs"]))
             finally:
                 server.shutdown()
                 server.server_close()
+
+    def test_reranker_demotes_non_process_noise_below_pcb_engineering_docs(self):
+        noisy = {"doc_id": "D1", "title": "PDF 附件/第2页", "preview": "股东或员工身份表 行动电话 传真号码 离职员工"}
+        sched = {"doc_id": "D2", "title": "PNG OCR 补充 1", "preview": "六重要量產6件 交貨日期及數量 目前站别 进度正常"}
+        good = {"doc_id": "D3", "title": "IT-180A 白斑排障", "preview": "8层板 IT-180A 压合后板边白斑与 1080 PP 升温速率排查规范"}
+        self.assertLess(catalog_reranker.noise_penalty_multiplier(noisy["title"], noisy["preview"]), 0.6)
+        self.assertGreater(catalog_reranker.noise_penalty_multiplier(good["title"], good["preview"]), 1.0)
+        ranked = catalog_reranker.rerank_search_results("8层板 IT-180A 白斑排查", [noisy, sched, good])
+        self.assertEqual(ranked[0]["doc_id"], "D3")
 
     def test_onnx_bge_dense_encoder_when_weights_present(self):
         if not catalog_embeddings.onnx_model_available():

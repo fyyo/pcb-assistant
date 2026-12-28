@@ -12,6 +12,9 @@
 ![Protocols](https://img.shields.io/badge/API-MCP%20%2B%20OpenAI%20%2Fv1%20%2B%20SSE-8b5cf6)
 ![License](https://img.shields.io/badge/license-Apache--2.0-22c55e)
 
+<br /><br />
+<img src="docs/assets/workbench-preview.png" alt="PCB Lamination Workbench 极简三栏工作台界面" width="840" />
+
 </div>
 
 ---

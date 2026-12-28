@@ -1,5 +1,5 @@
 # Install PyTorch separately from the matching CUDA/CPU wheel index for your hardware.
-transformers>=4.53,<6
+transformers>=4.57,<6
 peft>=0.15,<1
 accelerate>=1.6,<2
 safetensors>=0.5,<1

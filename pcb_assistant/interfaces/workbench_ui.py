@@ -799,11 +799,18 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
             <div class="composer-tools-left">
               <input type="file" id="caseFileInput" style="display:none;" accept=".xlsx,.xlsm,.xls,.pdf,.docx,.pptx,.csv,.txt,.md,.png,.jpg,.jpeg" />
               <input type="file" id="cameraSnapInput" style="display:none;" accept="image/*" capture="environment" />
-              <button type="button" class="icon-btn" id="uploadFileBtn" title="上传或拖拽 Excel 叠构表 / PDF 规格书 / 截图">
+              <input type="file" id="visionFileInput" style="display:none;" accept="image/*" capture="environment" />
+              <button type="button" class="icon-btn" id="uploadFileBtn" title="上传或拖拽 Excel 叠构表 / PDF 规格书 / 截图（本机离线解析）">
                 <svg class="ico" viewBox="0 0 24 24"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
               </button>
-              <button type="button" class="icon-btn" id="cameraSnapBtn" title="现场拍照识别（压机屏 / 板面异常 / 叠构单）">
+              <button type="button" class="icon-btn" id="cameraSnapBtn" title="现场拍照离线 OCR（原图不出本机，适合拍压机屏 / 叠构单）">
                 <svg class="ico" viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+              </button>
+              <button type="button" class="icon-btn" id="visionSnapBtn" title="可选 AI 视觉识图（适合无文字的金相切片 / 板面缺陷图，建议先裁剪遮挡厂标料号）">
+                <svg class="ico" viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+              </button>
+              <button type="button" class="icon-btn" id="voiceInputBtn" title="车间语音提问（点击开始/停止普通话语音转文字）">
+                <svg class="ico" viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
               </button>
               <span class="tool-divider"></span>
               <div class="seg" id="chatModeControls" role="group" aria-label="引擎模式">
@@ -1129,6 +1136,7 @@ WORKBENCH_HTML = r"""<!DOCTYPE html>
         <input type="file" id="deltaFileInput" style="display:none;" accept=".xlsx,.xlsm,.xls,.pdf,.docx,.pptx,.csv,.txt,.md" />
         <button class="btn sm primary" type="button" id="importDeltaBtn">热导入新文档到 LanceDB</button>
       </div>
+      <div id="lanceDocsList" style="margin-top:10px;"></div>
     </div>
     <div class="modal-foot">
       <button class="btn" type="button" id="doctorProbeBtn">含模型连通性实测</button>
@@ -2809,6 +2817,90 @@ document.getElementById('cameraSnapInput').onchange = async (e) => {
   e.target.value = '';
   if (file) await uploadCaseFile(file);
 };
+
+// Optional Vision defect / microsection analysis (explicit opt-in per photo)
+document.getElementById('visionSnapBtn').onclick = () => {
+  document.getElementById('visionFileInput').click();
+};
+document.getElementById('visionFileInput').onchange = async (e) => {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  if (file.size > 8 * 1024 * 1024) { showToast('视觉识图单张图片不能超过 8 MB', 'error'); return; }
+  const btn = document.getElementById('visionSnapBtn');
+  const origHtml = btn.innerHTML;
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner" style="margin:0;"></span>';
+  try {
+    const buf = await file.arrayBuffer();
+    let bin = '';
+    const bytes = new Uint8Array(buf);
+    for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    const curPrompt = document.getElementById('questionInput').value.trim();
+    const res = await api('/api/vision/analyze', {
+      method: 'POST',
+      body: JSON.stringify({
+        image_base64: btoa(bin),
+        mime_type: file.type || 'image/jpeg',
+        prompt: curPrompt,
+      }),
+    });
+    const inp = document.getElementById('questionInput');
+    inp.value = `【现场照片视觉初筛（${file.name}）】\n${res.analysis}\n\n请结合本机 PCB 压合知识库，进一步排查上述现象的根因与核实方向：`;
+    autoResizeInput();
+    inp.focus();
+    showToast(`视觉初筛完成（${res.model}），已填入输入框，确认后可发送查证`, 'ok');
+  } catch (err) {
+    showToast('视觉识图失败：' + err.message, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = origHtml;
+  }
+};
+
+// Shop-floor hands-free Voice Input (Web Speech API zh-CN)
+let voiceRecog = null;
+let voiceListening = false;
+document.getElementById('voiceInputBtn').onclick = () => {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) {
+    showToast('当前浏览器不支持内置语音识别，建议使用 Chrome / Edge 浏览器', 'error');
+    return;
+  }
+  const btn = document.getElementById('voiceInputBtn');
+  if (voiceListening && voiceRecog) {
+    voiceRecog.stop();
+    return;
+  }
+  const inp = document.getElementById('questionInput');
+  const baseText = inp.value;
+  voiceRecog = new SR();
+  voiceRecog.lang = 'zh-CN';
+  voiceRecog.interimResults = true;
+  voiceRecog.continuous = false;
+  voiceRecog.onstart = () => {
+    voiceListening = true;
+    btn.style.color = 'var(--danger)';
+    btn.style.background = 'var(--danger-bg)';
+    showToast('正在聆听普通话语音…说完自动停止');
+  };
+  voiceRecog.onresult = (ev) => {
+    let spoken = '';
+    for (let i = 0; i < ev.results.length; i++) spoken += ev.results[i][0].transcript;
+    inp.value = (baseText ? baseText + ' ' : '') + spoken;
+    autoResizeInput();
+  };
+  voiceRecog.onerror = (ev) => {
+    showToast('语音识别提示：' + (ev.error || '未检测到声音'), 'error');
+  };
+  voiceRecog.onend = () => {
+    voiceListening = false;
+    btn.style.color = '';
+    btn.style.background = '';
+    inp.focus();
+  };
+  voiceRecog.start();
+};
 document.querySelectorAll('#shopChips .shop-chip').forEach(btn => {
   btn.onclick = () => {
     const inp = document.getElementById('questionInput');
@@ -3431,6 +3523,58 @@ async function loadDoctor(probe = false) {
     body.innerHTML = `<div style="color:var(--danger);">自检失败：${esc(e.message)}</div>`;
   }
 }
+async function loadLanceDocsList() {
+  const box = document.getElementById('lanceDocsList');
+  if (!box) return;
+  try {
+    const data = await api('/api/lance/docs');
+    const docs = data.docs || [];
+    if (!docs.length) {
+      box.innerHTML = '<div class="hint">暂无热导入的增量资料。点击上方按钮即可秒级导入 PDF / Excel / Word / Markdown。</div>';
+      return;
+    }
+    box.innerHTML = `<div style="font-size:12px;font-weight:600;color:var(--text-secondary);margin-bottom:6px;">已热导入的增量资料 (${docs.length} 份)</div>
+      <div style="max-height:210px;overflow-y:auto;display:flex;flex-direction:column;gap:5px;">`
+      + docs.map(d => `<div class="note-item" style="margin:0;padding:7px 9px;display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <div style="min-width:0;flex:1;">
+            <div style="font-weight:600;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(d.title)}">${esc(d.title)}</div>
+            <div style="font-size:11px;color:var(--muted);">${esc(d.type)} · ${esc(d.format)} · ${d.chars || 0} 字</div>
+          </div>
+          <div style="display:flex;gap:4px;flex-shrink:0;">
+            <button type="button" class="btn sm ghost lance-doc-view" data-doc="${esc(d.doc_id)}">原文</button>
+            <button type="button" class="btn sm danger lance-doc-del" data-doc="${esc(d.doc_id)}">删除</button>
+          </div>
+        </div>`).join('')
+      + '</div>';
+    box.querySelectorAll('.lance-doc-view').forEach(btn => {
+      btn.onclick = () => {
+        document.getElementById('doctorModal').classList.remove('open');
+        openDocumentReader(btn.dataset.doc);
+      };
+    });
+    box.querySelectorAll('.lance-doc-del').forEach(btn => {
+      btn.onclick = async () => {
+        if (!btn.classList.contains('arm')) {
+          btn.classList.add('arm');
+          btn.textContent = '确认?';
+          setTimeout(() => { if (btn.isConnected) { btn.classList.remove('arm'); btn.textContent = '删除'; } }, 3000);
+          return;
+        }
+        btn.disabled = true;
+        try {
+          await api(`/api/lance/docs/${encodeURIComponent(btn.dataset.doc)}/delete`, { method: 'POST', body: '{}' });
+          showToast('已从 LanceDB 删除该增量文档', 'ok');
+          await loadStorageStatus();
+        } catch (err) {
+          showToast('删除失败：' + err.message, 'error');
+        }
+      };
+    });
+  } catch (e) {
+    box.innerHTML = `<div class="hint" style="color:var(--danger);">加载增量文档列表失败：${esc(e.message)}</div>`;
+  }
+}
+
 async function loadStorageStatus() {
   const el = document.getElementById('storageStatusText');
   try {
@@ -3438,15 +3582,17 @@ async function loadStorageStatus() {
     const l = st.lancedb || {};
     const v = st.sidecar_vectors || {};
     const onnxTag = l.onnx_ready ? 'BGE-small-zh ONNX 就绪' : '轻量哈希回退';
+    const rrTag = l.reranker_ready ? ' · BGE-Reranker 精排就绪' : ' · 工艺降噪精排';
     if (l.present) {
       el.innerHTML =
-        `• <strong>LanceDB 统一分块与向量引擎</strong>：已就绪 · <strong>${l.chunks}</strong> 语义块 / ${l.documents} 基线文档 + <strong>${l.delta_documents}</strong> 增量文档（${(l.bytes/1024/1024).toFixed(1)} MB · ${esc(l.model || l.backend)} · ${l.dim}维）<br/>` +
+        `• <strong>LanceDB 统一分块与向量引擎</strong>：已就绪 · <strong>${l.chunks}</strong> 语义块 / ${l.documents} 基线文档 + <strong>${l.delta_documents}</strong> 增量文档（${(l.bytes/1024/1024).toFixed(1)} MB · ${esc(l.model || l.backend)} · ${l.dim}维${rrTag}）<br/>` +
         `• SQLite 只读关系图谱：${((st.base_catalog || {}).bytes / 1024 / 1024).toFixed(1)} MB（只读零篡改）`;
     } else {
       el.innerHTML =
         `• <strong>LanceDB 统一分块与向量引擎</strong>：尚未构建（${onnxTag}，点击下方一键构建）<br/>` +
         `• 旧版外挂向量：${v.present ? `${v.documents} 篇 (${(v.bytes/1024/1024).toFixed(1)} MB)` : '未启用'}`;
     }
+    await loadLanceDocsList();
   } catch (e) {
     el.textContent = '读取存储状态失败：' + e.message;
   }

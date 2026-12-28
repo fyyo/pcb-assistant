@@ -479,6 +479,10 @@ def search(directory: Path, query: str = "", *, doc_type=None, source_type=None,
                 total += len(new_lance_delta)
                 results = (new_lance_delta + results)[:limit]
 
+        if used_lancedb and results:
+            import pcb_assistant.catalog.reranker as catalog_reranker
+            results = catalog_reranker.rerank_search_results(query, results, top_k=min(len(results), 10))
+
     if query_mode == "fulltext" and offset == 0:
         import pcb_assistant.catalog.delta as catalog_delta
 
